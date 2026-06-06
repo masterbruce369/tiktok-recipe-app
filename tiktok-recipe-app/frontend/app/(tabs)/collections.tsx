@@ -1,31 +1,91 @@
-// app/(tabs)/collections.tsx
-import React, { useState } from 'react';
-import { StyleSheet, Text, View, TouchableOpacity, TextInput, FlatList, Modal } from 'react-native';
+import React, { useState, useEffect } from 'react';
+import { StyleSheet, Text, View, TouchableOpacity, TextInput, FlatList, ActivityIndicator, Platform, KeyboardAvoidingView } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { Colors, LayoutTokens } from '@/constants/Colors';
 import { SafeAreaView } from 'react-native-safe-area-context';
+
+const BACKEND_API_URL = 'http://192.168.3.180:8000/api/extract';
 
 const MOCK_COLLECTIONS = [
     { id: '1', title: 'camp food', count: 41, time: '1w' },
     { id: '2', title: 'dinner ideas', count: 18, time: '3d' },
 ];
 
+const ENGINEERING_STEPS = [
+    'Connecting to video stream...',
+    'Extracting audio transcripts...',
+    'Structuring ingredients & steps...',
+    'Finalizing recipe card...'
+];
+
 export default function CollectionsScreen() {
-    const [showMiniMenu, setShowMiniMenu] = useState(false); // Controls the image_97b10d.png floating options
-    const [showDrawer, setShowDrawer] = useState(false);     // Controls the image_980fb9.png bottom drawer
+    const [showMiniMenu, setShowMiniMenu] = useState(false);
+    const [showDrawer, setShowDrawer] = useState(false);
     const [selectedMode, setSelectedMode] = useState<'social' | 'website' | 'manual' | null>(null);
     const [tiktokUrl, setTiktokUrl] = useState('');
+
+    const [isExtracting, setIsExtracting] = useState(false);
+    const [currentStepIndex, setCurrentStepIndex] = useState(0);
 
     const closeDrawer = () => {
         setShowDrawer(false);
         setSelectedMode(null);
         setTiktokUrl('');
+        setIsExtracting(false);
+        setCurrentStepIndex(0);
     };
 
     const handleOpenRecipeExtractor = () => {
-        setShowMiniMenu(false); // Hide the mini popup first
-        setSelectedMode('social'); // Default to social media tab automatically
-        setShowDrawer(true);    // Open the dark bottom sheet layout
+        setShowMiniMenu(false);
+        setSelectedMode('social');
+        setShowDrawer(true);
+    };
+
+    // 🧠 Day 12: Async Live Network Extraction Function
+    const handleStartExtraction = async () => {
+        if (!tiktokUrl.trim()) return;
+
+        // Trigger the premium terminal layout view panel
+        setIsExtracting(true);
+        setCurrentStepIndex(0);
+
+        try {
+            // Step 0 -> Step 1: Connection Initiated
+            await new Promise(resolve => setTimeout(resolve, 800));
+            setCurrentStepIndex(1); // 'Extracting audio transcripts...'
+
+            // 🚀 DISPATCH LIVE FETCH TO LOCAL FASTAPI SERVER
+            const response = await fetch(BACKEND_API_URL, {
+                method: 'POST',
+                headers: {
+                    'Content-Type': 'application/json',
+                },
+                body: JSON.stringify({ tiktok_url: tiktokUrl.trim() }),
+            });
+
+            // Step 1 -> Step 2: Audio Received, Parsing Core Blueprint
+            setCurrentStepIndex(2); // 'Structuring ingredients & steps...'
+
+            if (!response.ok) {
+                throw new Error(`Server returned status code: ${response.status}`);
+            }
+
+            const extractedData = await response.json();
+            console.log('🎉 AI Extraction Successful:', extractedData);
+
+            // Step 2 -> Step 3: Final Verification Layout Step
+            setCurrentStepIndex(3); // 'Finalizing recipe card...'
+            await new Promise(resolve => setTimeout(resolve, 1000));
+
+            // Successfully terminate and shut drawer panel down
+            closeDrawer();
+
+        } catch (error) {
+            console.error('❌ Network Connection Failed:', error);
+            alert('Failed to reach local server. Check your computer IP and Wi-Fi connection!');
+            setIsExtracting(false);
+            setCurrentStepIndex(0);
+        }
     };
 
     return (
@@ -61,7 +121,6 @@ export default function CollectionsScreen() {
                     renderItem={({ item }) => {
                         if (item.id === 'add_card_placeholder') {
                             return (
-                                // 🛑 Left intentionally empty for now as requested
                                 <TouchableOpacity
                                     style={styles.inlineAddCard}
                                     activeOpacity={0.7}
@@ -91,10 +150,9 @@ export default function CollectionsScreen() {
                     }}
                 />
 
-                {/* 🗺️ RESTORED MINI POPUP MENU (From image_97b10d.png) */}
+                {/* 🗺️ MINI FLOATING MENU OVERLAY */}
                 {showMiniMenu && (
                     <View style={styles.fabMenuOverlay}>
-                        {/* Collection Option (Function left empty for now) */}
                         <TouchableOpacity style={styles.menuItem} activeOpacity={0.7} onPress={() => { }}>
                             <View style={styles.iconCircle}>
                                 <Ionicons name="folder" size={22} color={Colors.light.text} />
@@ -102,7 +160,6 @@ export default function CollectionsScreen() {
                             <Text style={styles.menuText}>Collection</Text>
                         </TouchableOpacity>
 
-                        {/* Recipe Option -> Restructured to trigger the bottom drawer! */}
                         <TouchableOpacity style={styles.menuItem} activeOpacity={0.7} onPress={handleOpenRecipeExtractor}>
                             <View style={styles.iconCircle}>
                                 <Ionicons name="document-text" size={22} color={Colors.light.text} />
@@ -112,106 +169,7 @@ export default function CollectionsScreen() {
                     </View>
                 )}
 
-                {/* 📋 MODERN BOTTOM DRAWER LAYOUT (Only pops up via the Mini Menu's Recipe trigger) */}
-                <Modal
-                    visible={showDrawer}
-                    animationType="slide"
-                    transparent={true}
-                    statusBarTranslucent={true}
-                    onRequestClose={closeDrawer}
-                >
-                    <View style={styles.drawerOverlay}>
-                        <TouchableOpacity style={styles.dismissBackground} onPress={closeDrawer} activeOpacity={1} />
-
-                        <View style={styles.drawerContentPanel}>
-
-                            {/* Drawer Header Block */}
-                            <View style={styles.drawerHeader}>
-                                <TouchableOpacity onPress={closeDrawer} activeOpacity={0.7} style={styles.closeButton}>
-                                    <Ionicons name="close" size={24} color="#FFFFFF" />
-                                </TouchableOpacity>
-                                <Text style={styles.drawerTitle}>Add Recipe</Text>
-                                <View style={styles.headerSpacer} />
-                            </View>
-
-                            {/* Three-Column Mode Selection Buttons Row */}
-                            <View style={styles.modeRow}>
-                                <TouchableOpacity
-                                    style={[styles.modeItem, selectedMode === 'social' && styles.modeItemActive]}
-                                    onPress={() => setSelectedMode('social')}
-                                    activeOpacity={0.7}
-                                >
-                                    <View style={styles.modeIconCircle}>
-                                        <Ionicons name="pin" size={22} color="#FFFFFF" />
-                                    </View>
-                                    <Text style={styles.modeText}>Social Media</Text>
-                                </TouchableOpacity>
-
-                                <TouchableOpacity
-                                    style={[styles.modeItem, selectedMode === 'website' && styles.modeItemActive]}
-                                    onPress={() => setSelectedMode('website')}
-                                    activeOpacity={0.7}
-                                >
-                                    <View style={styles.modeIconCircle}>
-                                        <Ionicons name="globe" size={22} color="#FFFFFF" />
-                                    </View>
-                                    <Text style={styles.modeText}>Website</Text>
-                                </TouchableOpacity>
-
-                                <TouchableOpacity
-                                    style={[styles.modeItem, selectedMode === 'manual' && styles.modeItemActive]}
-                                    onPress={() => setSelectedMode('manual')}
-                                    activeOpacity={0.7}
-                                >
-                                    <View style={styles.modeIconCircle}>
-                                        <Ionicons name="create" size={22} color="#FFFFFF" />
-                                    </View>
-                                    <Text style={styles.modeText}>Manual</Text>
-                                </TouchableOpacity>
-                            </View>
-
-                            {/* REVEAL LINK PASTE PANEL IF SOCIAL IS SELECTED */}
-                            {selectedMode === 'social' && (
-                                <View style={styles.extractionContainer}>
-                                    <Text style={styles.inputLabel}>Paste TikTok Recipe Video Link</Text>
-
-                                    <View style={styles.linkInputWrapper}>
-                                        <Ionicons name="logo-tiktok" size={18} color={Colors.light.icon} style={styles.inputIcon} />
-                                        <TextInput
-                                            style={styles.linkInputField}
-                                            placeholder="https://www.tiktok.com/@username/video/..."
-                                            placeholderTextColor="#7A8B82"
-                                            value={tiktokUrl}
-                                            onChangeText={setTiktokUrl}
-                                            autoCapitalize="none"
-                                            autoCorrect={false}
-                                        />
-                                        {tiktokUrl.length > 0 ? (
-                                            <TouchableOpacity onPress={() => setTiktokUrl('')}>
-                                                <Ionicons name="close-circle" size={18} color={Colors.light.icon} />
-                                            </TouchableOpacity>
-                                        ) : null}
-                                    </View>
-
-                                    <TouchableOpacity style={styles.submitExtractButton} activeOpacity={0.8}>
-                                        <Text style={styles.submitButtonText}>Extract Recipe</Text>
-                                        <Ionicons name="sparkles" size={16} color={Colors.light.background} />
-                                    </TouchableOpacity>
-                                </View>
-                            )}
-
-                            {selectedMode === 'website' ? (
-                                <Text style={styles.placeholderNoticeText}>Website link extractor coming soon!</Text>
-                            ) : null}
-                            {selectedMode === 'manual' ? (
-                                <Text style={styles.placeholderNoticeText}>Manual recipe editor coming soon!</Text>
-                            ) : null}
-
-                        </View>
-                    </View>
-                </Modal>
-
-                {/* ➕ BASE ANCHOR FLOATING BUTTON (Toggles the mini popup overlay menu) */}
+                {/* ➕ BASE ANCHOR FLOATING BUTTON */}
                 <TouchableOpacity
                     style={styles.mainFab}
                     activeOpacity={0.9}
@@ -221,6 +179,153 @@ export default function CollectionsScreen() {
                 </TouchableOpacity>
 
             </View>
+
+            {/* 📋 INLINE ABSOLUTE OVERLAY SYSTEM (Replaced buggy native Modal) */}
+            {showDrawer && (
+                <View style={StyleSheet.absoluteFill} pointerEvents="box-none">
+                    <KeyboardAvoidingView
+                        behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
+                        style={styles.drawerOverlay}
+                    >
+                        <TouchableOpacity
+                            style={styles.dismissBackground}
+                            onPress={isExtracting ? undefined : closeDrawer}
+                            activeOpacity={1}
+                        />
+
+                        <View style={styles.drawerContentPanel}>
+                            {isExtracting ? (
+                                <View style={styles.terminalTakeoverContainer}>
+                                    <View style={styles.terminalHeaderRow}>
+                                        <Text style={styles.terminalHeaderTitle}>GRUBEROO ENGINE ACTIVE</Text>
+                                        <ActivityIndicator size="small" color={Colors.light.tint} />
+                                    </View>
+
+                                    <View style={styles.terminalBox}>
+                                        {ENGINEERING_STEPS.map((step, index) => {
+                                            const isCompleted = index < currentStepIndex;
+                                            const isActive = index === currentStepIndex;
+                                            const isWaiting = index > currentStepIndex;
+
+                                            return (
+                                                <View
+                                                    key={index}
+                                                    style={[
+                                                        styles.terminalLine,
+                                                        isActive && styles.terminalLineActive,
+                                                        isCompleted && styles.terminalLineCompleted
+                                                    ]}
+                                                >
+                                                    {isCompleted ? (
+                                                        <Ionicons name="checkmark-sharp" size={14} color={Colors.light.tint} style={styles.stepIcon} />
+                                                    ) : isActive ? (
+                                                        <Ionicons name="chevron-forward-sharp" size={14} color="#FFFFFF" style={styles.stepIcon} />
+                                                    ) : (
+                                                        <View style={styles.bulletPlaceholder} />
+                                                    )}
+                                                    <Text style={[
+                                                        styles.terminalText,
+                                                        isActive && styles.terminalTextActive,
+                                                        isWaiting && styles.terminalTextWaiting
+                                                    ]}>
+                                                        {step}
+                                                    </Text>
+                                                </View>
+                                            );
+                                        })}
+                                    </View>
+                                </View>
+                            ) : (
+                                <>
+                                    <View style={styles.drawerHeader}>
+                                        <TouchableOpacity onPress={closeDrawer} activeOpacity={0.7} style={styles.closeButton}>
+                                            <Ionicons name="close" size={24} color="#FFFFFF" />
+                                        </TouchableOpacity>
+                                        <Text style={styles.drawerTitle}>Add Recipe</Text>
+                                        <View style={styles.headerSpacer} />
+                                    </View>
+
+                                    <View style={styles.modeRow}>
+                                        <TouchableOpacity
+                                            style={[styles.modeItem, selectedMode === 'social' && styles.modeItemActive]}
+                                            onPress={() => setSelectedMode('social')}
+                                            activeOpacity={0.7}
+                                        >
+                                            <View style={styles.modeIconCircle}>
+                                                <Ionicons name="pin" size={22} color="#FFFFFF" />
+                                            </View>
+                                            <Text style={styles.modeText}>Social Media</Text>
+                                        </TouchableOpacity>
+
+                                        <TouchableOpacity
+                                            style={[styles.modeItem, selectedMode === 'website' && styles.modeItemActive]}
+                                            onPress={() => setSelectedMode('website')}
+                                            activeOpacity={0.7}
+                                        >
+                                            <View style={styles.modeIconCircle}>
+                                                <Ionicons name="globe" size={22} color="#FFFFFF" />
+                                            </View>
+                                            <Text style={styles.modeText}>Website</Text>
+                                        </TouchableOpacity>
+
+                                        <TouchableOpacity
+                                            style={[styles.modeItem, selectedMode === 'manual' && styles.modeItemActive]}
+                                            onPress={() => setSelectedMode('manual')}
+                                            activeOpacity={0.7}
+                                        >
+                                            <View style={styles.modeIconCircle}>
+                                                <Ionicons name="create" size={22} color="#FFFFFF" />
+                                            </View>
+                                            <Text style={styles.modeText}>Manual</Text>
+                                        </TouchableOpacity>
+                                    </View>
+
+                                    {selectedMode === 'social' && (
+                                        <View style={styles.extractionContainer}>
+                                            <Text style={styles.inputLabel}>Paste TikTok Recipe Video Link</Text>
+
+                                            <View style={styles.linkInputWrapper}>
+                                                <Ionicons name="logo-tiktok" size={18} color={Colors.light.icon} style={styles.inputIcon} />
+                                                <TextInput
+                                                    style={styles.linkInputField}
+                                                    placeholder="https://www.tiktok.com/@username/video/..."
+                                                    placeholderTextColor="#7A8B82"
+                                                    value={tiktokUrl}
+                                                    onChangeText={setTiktokUrl}
+                                                    autoCapitalize="none"
+                                                    autoCorrect={false}
+                                                />
+                                                {tiktokUrl.length > 0 ? (
+                                                    <TouchableOpacity onPress={() => setTiktokUrl('')}>
+                                                        <Ionicons name="close-circle" size={18} color={Colors.light.icon} />
+                                                    </TouchableOpacity>
+                                                ) : null}
+                                            </View>
+
+                                            <TouchableOpacity
+                                                style={[styles.submitExtractButton, !tiktokUrl.trim() && styles.submitButtonDisabled]}
+                                                activeOpacity={0.8}
+                                                onPress={handleStartExtraction}
+                                                disabled={!tiktokUrl.trim()}
+                                            >
+                                                <Text style={styles.submitButtonText}>Extract Recipe</Text>
+                                                <Ionicons name="sparkles" size={16} color={Colors.light.background} />
+                                            </TouchableOpacity>
+                                        </View>
+                                    )}
+
+                                    {selectedMode === 'website' ? (
+                                        <Text style={styles.placeholderNoticeText}>Website link extractor coming soon!</Text>
+                                    ) : null}
+                                    {selectedMode === 'manual' ? (
+                                        <Text style={styles.placeholderNoticeText}>Manual recipe editor coming soon!</Text>
+                                    ) : null}
+                                </>
+                            )}
+                        </View>
+                    </KeyboardAvoidingView>
+                </View>
+            )}
         </SafeAreaView>
     );
 }
@@ -347,12 +452,12 @@ const styles = StyleSheet.create({
         zIndex: 99
     },
 
-    // 🗺️ MINI FLOATING MENU OVERLAY (From image_97b10d.png)
+    // 🗺️ MINI FLOATING MENU OVERLAY
     fabMenuOverlay: {
         position: 'absolute',
         bottom: 90,
         right: 16,
-        backgroundColor: '#E6DFD3', // Soft matching grey box background
+        backgroundColor: '#E6DFD3',
         borderRadius: LayoutTokens.borderRadius,
         padding: 12,
         flexDirection: 'row',
@@ -364,7 +469,7 @@ const styles = StyleSheet.create({
         width: 65
     },
     iconCircle: {
-        backgroundColor: '#7A7265', // Dark grey rounded square icons matching original mockup
+        backgroundColor: '#7A7265',
         width: 44,
         height: 44,
         borderRadius: LayoutTokens.borderRadius,
@@ -378,11 +483,16 @@ const styles = StyleSheet.create({
         color: Colors.light.text
     },
 
-    // 📋 BOTTOM DRAWER SHEET STYLING
+    // 📋 ABSOLUTE SCREEN PANEL OVERLAY (Perfect Android performance setup)
     drawerOverlay: {
-        flex: 1,
+        position: 'absolute',
+        top: 0,
+        bottom: 0,
+        left: 0,
+        right: 0,
         backgroundColor: 'rgba(0,0,0,0.5)',
         justifyContent: 'flex-end',
+        zIndex: 1000,
     },
     dismissBackground: {
         flex: 1,
@@ -483,6 +593,9 @@ const styles = StyleSheet.create({
         alignItems: 'center',
         gap: 8,
     },
+    submitButtonDisabled: {
+        opacity: 0.4,
+    },
     submitButtonText: {
         color: Colors.light.background,
         fontSize: 15,
@@ -495,5 +608,70 @@ const styles = StyleSheet.create({
         marginTop: 24,
         fontSize: 13,
         fontStyle: 'italic',
-    }
+    },
+
+    // 📟 CODE TERMINAL TAKEOVER STYLING
+    terminalTakeoverContainer: {
+        paddingVertical: 12,
+        minHeight: 220,
+        justifyContent: 'center',
+    },
+    terminalHeaderRow: {
+        flexDirection: 'row',
+        justifyContent: 'space-between',
+        alignItems: 'center',
+        marginBottom: 18,
+        paddingHorizontal: 4,
+    },
+    terminalHeaderTitle: {
+        color: '#FFFFFF',
+        fontSize: 12,
+        fontWeight: 'bold',
+        letterSpacing: 1.5,
+        opacity: 0.6,
+    },
+    terminalBox: {
+        backgroundColor: '#1E1D1A',
+        borderRadius: LayoutTokens.borderRadius,
+        padding: 16,
+        gap: 12,
+        borderWidth: 1,
+        borderColor: 'rgba(255,255,255,0.05)',
+    },
+    terminalLine: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        opacity: 0.3,
+    },
+    terminalLineActive: {
+        opacity: 1,
+    },
+    terminalLineCompleted: {
+        opacity: 0.8,
+    },
+    stepIcon: {
+        marginRight: 10,
+        width: 14,
+        textAlign: 'center',
+    },
+    bulletPlaceholder: {
+        width: 14,
+        height: 2,
+        backgroundColor: 'rgba(255,255,255,0.2)',
+        marginRight: 10,
+        marginLeft: 2,
+    },
+    terminalText: {
+        color: '#FFFFFF',
+        fontSize: 14,
+        fontFamily: Platform.OS === 'ios' ? 'Courier' : 'monospace',
+        fontWeight: '500',
+    },
+    terminalTextActive: {
+        color: '#FFFFFF',
+        fontWeight: 'bold',
+    },
+    terminalTextWaiting: {
+        color: 'rgba(255,255,255,0.4)',
+    },
 });
