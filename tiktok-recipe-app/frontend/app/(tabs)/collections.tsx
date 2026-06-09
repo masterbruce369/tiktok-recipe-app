@@ -1,8 +1,9 @@
-import React, { useState, useEffect } from 'react';
-import { StyleSheet, Text, View, TouchableOpacity, TextInput, FlatList, ActivityIndicator, Platform, KeyboardAvoidingView } from 'react-native';
+import React, { useState, useEffect, useRef } from 'react';
+import { StyleSheet, Text, View, TouchableOpacity, TextInput, FlatList, ActivityIndicator, Platform, KeyboardAvoidingView, ScrollView, Animated, Keyboard, Alert } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { Colors, LayoutTokens } from '@/constants/Colors';
 import { SafeAreaView } from 'react-native-safe-area-context';
+import { useNavigation } from 'expo-router';
 
 const BACKEND_API_URL = 'http://192.168.3.180:8000/api/extract';
 
@@ -18,6 +19,27 @@ const ENGINEERING_STEPS = [
     'Finalizing recipe card...'
 ];
 
+interface IngredientObject {
+    name: string;
+    quantity?: string | null;
+}
+
+interface ExtractedRecipe {
+    title: string;
+    prep_time: string | null;
+    cook_time: string | null;
+    total_time: string | null;
+    ingredients: IngredientObject[]; // Tied directly to our structure above
+    steps: string[];
+}
+
+// 🎯 PLACE THE URL VALIDATOR RIGHT HERE (Outside the component)
+const isValidRecipeUrl = (url: string): boolean => {
+    if (!url) return false;
+    const tiktokRegex = /^(https?:\/\/)?(www\.)?(vm\.tiktok\.com|vt\.tiktok\.com|tiktok\.com)\/.+$/i;
+    return tiktokRegex.test(url.trim());
+};
+
 export default function CollectionsScreen() {
     const [showMiniMenu, setShowMiniMenu] = useState(false);
     const [showDrawer, setShowDrawer] = useState(false);
@@ -26,6 +48,37 @@ export default function CollectionsScreen() {
 
     const [isExtracting, setIsExtracting] = useState(false);
     const [currentStepIndex, setCurrentStepIndex] = useState(0);
+    const [extractedRecipe, setExtractedRecipe] = useState<ExtractedRecipe | null>(null);
+    const [activeTab, setActiveTab] = useState<'INGREDIENTS' | 'EQUIPMENT' | 'INSTRUCTIONS'>('INGREDIENTS');
+
+    const navigation = useNavigation(); // 🚀 Get access to the navigation instance
+
+    // ⚡ DYNAMICALLY HIDE BOTTOM TABS
+    // ⚡ DYNAMICALLY HIDE BOTTOM TABS (Direct Screen Override)
+    useEffect(() => {
+        // 🚀 Talk directly to the local navigation instance since we are a direct child of <Tabs>
+        navigation.setOptions({
+            tabBarStyle: extractedRecipe
+                ? { display: 'none' } // ❌ Snaps the tab bar out of existence instantly!
+                : {
+                    // 🍏 Replicates your exact _layout.tsx styles cleanly when bringing it back
+                    backgroundColor: Colors.light.cardBackground,
+                    borderTopWidth: 1,
+                    borderTopColor: Colors.light.border,
+                    elevation: 0,
+                    shadowOpacity: 0,
+                    display: 'flex',
+                }
+        });
+
+        // Cleanup: Make sure if the user leaves the tab entirely, the settings reset cleanly
+        return () => {
+            navigation.setOptions({ tabBarStyle: undefined });
+        };
+    }, [extractedRecipe, navigation]);
+
+    const [showSuccessBanner, setShowSuccessBanner] = useState(false);
+    const bannerOpacity = useRef(new Animated.Value(0)).current;
 
     const closeDrawer = () => {
         setShowDrawer(false);
@@ -43,24 +96,37 @@ export default function CollectionsScreen() {
 
     // 🧠 Day 12: Async Live Network Extraction Function
     const handleStartExtraction = async () => {
-        if (!tiktokUrl.trim()) return;
+        // 🚀 GUARDRAIL 1: Instant URL Structure Check
+        if (!isValidRecipeUrl(tiktokUrl)) {
+            Alert.alert(
+                "Invalid Link Structure",
+                "Gruberoo only accepts valid cooking video links from TikTok right now. Please check your URL and try again!",
+                [{ text: "Got it" }]
+            );
+            return;
+        }
 
         // Trigger the premium terminal layout view panel
         setIsExtracting(true);
         setCurrentStepIndex(0);
+
+        // 🚀 GUARDRAIL 2: Setup Abort Controller for a 15-second strict timeout
+        const controller = new AbortController();
+        const timeoutId = setTimeout(() => controller.abort(), 15000);
 
         try {
             // Step 0 -> Step 1: Connection Initiated
             await new Promise(resolve => setTimeout(resolve, 800));
             setCurrentStepIndex(1); // 'Extracting audio transcripts...'
 
-            // 🚀 DISPATCH LIVE FETCH TO LOCAL FASTAPI SERVER
+            // 🚀 DISPATCH LIVE FETCH TO LOCAL FASTAPI SERVER (With Abort Signal attached)
             const response = await fetch(BACKEND_API_URL, {
                 method: 'POST',
                 headers: {
                     'Content-Type': 'application/json',
                 },
-                body: JSON.stringify({ tiktok_url: tiktokUrl.trim() }),
+                body: JSON.stringify({ tiktok_url: tiktokUrl.trim() }), // Matches your backend's expected key
+                signal: controller.signal, // 🔌 Listens for the 15-second cutoff
             });
 
             // Step 1 -> Step 2: Audio Received, Parsing Core Blueprint
@@ -71,130 +137,211 @@ export default function CollectionsScreen() {
             }
 
             const extractedData = await response.json();
+            clearTimeout(timeoutId); // 🍏 Success! Clear the countdown timer.
             console.log('🎉 AI Extraction Successful:', extractedData);
+
+            if (extractedData.success && extractedData.data) {
+                setExtractedRecipe(extractedData.data);
+            } else {
+                // 🚀 GUARDRAIL 3: Catch logical backend errors gracefully with native alerts
+                Alert.alert(
+                    "Extraction Failed",
+                    extractedData.message || "The AI engine ran into an unknown error parsing this content.",
+                    [{ text: "OK" }]
+                );
+                setIsExtracting(false);
+                return; // Exit early if backend failed
+            }
 
             // Step 2 -> Step 3: Final Verification Layout Step
             setCurrentStepIndex(3); // 'Finalizing recipe card...'
             await new Promise(resolve => setTimeout(resolve, 1000));
 
-            // Successfully terminate and shut drawer panel down
-            closeDrawer();
+            // Turn off terminal loader so dashboard renders full screen
+            setIsExtracting(false);
+            Keyboard.dismiss();
 
-        } catch (error) {
+            // Success banner animation sequence
+            setShowSuccessBanner(true);
+            Animated.timing(bannerOpacity, {
+                toValue: 1,
+                duration: 400,
+                useNativeDriver: true,
+            }).start();
+
+            // Auto-hide the banner after 3.5 seconds
+            setTimeout(() => {
+                Animated.timing(bannerOpacity, {
+                    toValue: 0,
+                    duration: 400,
+                    useNativeDriver: true,
+                }).start(() => {
+                    setShowSuccessBanner(false);
+                });
+            }, 3500);
+
+        } catch (error: any) {
+            clearTimeout(timeoutId);
             console.error('❌ Network Connection Failed:', error);
-            alert('Failed to reach local server. Check your computer IP and Wi-Fi connection!');
+
             setIsExtracting(false);
             setCurrentStepIndex(0);
+            setShowDrawer(false);
+
+            // 🍏 We explicitly separate the string logic so nothing accidentally leaks into the JSX space
+            if (error.name === 'AbortError') {
+                const timeoutMessage = "The engine took longer than 15 seconds to reply. Please check if your FastAPI script is still running on " + BACKEND_API_URL;
+
+                Alert.alert(
+                    "Connection Timeout",
+                    timeoutMessage,
+                    [
+                        { text: "Retry Stack", onPress: () => handleStartExtraction() },
+                        { text: "Dismiss", style: "cancel" }
+                    ]
+                );
+            } else {
+                Alert.alert(
+                    "Network Request Faulted",
+                    "Failed to reach local server. Check your computer terminal IP address, matching Wi-Fi connections, and local environment rules!",
+                    [{ text: "OK" }]
+                );
+            }
         }
     };
 
     return (
-        <SafeAreaView style={styles.safeArea}>
-            <View style={styles.container}>
+        <View style={{ flex: 1, backgroundColor: '#FFFFFF' }}> {/* 👈 Master wrapper allows true full screen */}
 
-                {/* 🔍 SEARCH HEADER PANEL */}
-                <View style={styles.headerRow}>
-                    <Text style={styles.headerTitle}>Collections</Text>
-                    <View style={styles.searchContainer}>
-                        <Ionicons name="search" size={14} color={Colors.light.icon} style={styles.searchIcon} />
-                        <TextInput
-                            placeholder="Search your Pins"
-                            placeholderTextColor="#9A9080"
-                            style={styles.searchInput}
-                        />
+            {/* 🍏 This keeps your main collections content safely inside the notch & home bar bounds */}
+            <SafeAreaView style={[styles.safeArea, { flex: 1 }]} edges={['top', 'left', 'right']}>
+                <View style={styles.container}>
+
+                    {/* 🔍 SEARCH HEADER PANEL */}
+                    <View style={styles.headerRow}>
+                        <Text style={styles.headerTitle}>Collections</Text>
+                        <View style={styles.searchContainer}>
+                            <Ionicons name="search" size={14} color={Colors.light.icon} style={styles.searchIcon} />
+                            <TextInput
+                                placeholder="Search your Pins"
+                                placeholderTextColor="#9A9080"
+                                style={styles.searchInput}
+                            />
+                        </View>
                     </View>
-                </View>
 
-                {/* ↕️ FILTER SYSTEM BANNER */}
-                <TouchableOpacity style={styles.filterButton} activeOpacity={0.7}>
-                    <Ionicons name="swap-vertical" size={14} color={Colors.light.background} />
-                    <Text style={styles.filterText}>A to Z</Text>
-                    <Ionicons name="chevron-down" size={14} color={Colors.light.background} />
-                </TouchableOpacity>
+                    {/* ↕️ FILTER SYSTEM BANNER */}
+                    <TouchableOpacity style={styles.filterButton} activeOpacity={0.7}>
+                        <Ionicons name="swap-vertical" size={14} color={Colors.light.background} />
+                        <Text style={styles.filterText}>A to Z</Text>
+                        <Ionicons name="chevron-down" size={14} color={Colors.light.background} />
+                    </TouchableOpacity>
 
-                {/* 🧊 DATA CARDS GRID LAYOUT */}
-                <FlatList
-                    data={[...MOCK_COLLECTIONS, { id: 'add_card_placeholder', title: '', count: 0, time: '' }]}
-                    numColumns={2}
-                    keyExtractor={(item) => item.id}
-                    columnWrapperStyle={styles.gridRow}
-                    renderItem={({ item }) => {
-                        if (item.id === 'add_card_placeholder') {
+                    {/* 🧊 DATA CARDS GRID LAYOUT */}
+                    <FlatList
+                        data={[...MOCK_COLLECTIONS, { id: 'add_card_placeholder', title: '', count: 0, time: '' }]}
+                        numColumns={2}
+                        keyExtractor={(item) => item.id}
+                        columnWrapperStyle={styles.gridRow}
+                        renderItem={({ item }) => {
+                            if (item.id === 'add_card_placeholder') {
+                                return (
+                                    <TouchableOpacity
+                                        style={styles.inlineAddCard}
+                                        activeOpacity={0.7}
+                                        onPress={() => { }}
+                                    >
+                                        <Ionicons name="add" size={44} color={Colors.light.text} />
+                                    </TouchableOpacity>
+                                );
+                            }
                             return (
-                                <TouchableOpacity
-                                    style={styles.inlineAddCard}
-                                    activeOpacity={0.7}
-                                    onPress={() => { }}
-                                >
-                                    <Ionicons name="add" size={44} color={Colors.light.text} />
-                                </TouchableOpacity>
-                            );
-                        }
-                        return (
-                            <View style={styles.collectionCard}>
-                                <View style={styles.imageGridPlaceholder}>
-                                    <View style={styles.mainImgPlaceholder} />
-                                    <View style={styles.sideImgStack}>
-                                        <View style={styles.subImgPlaceholderTop} />
-                                        <View style={styles.subImgPlaceholderBottom} />
+                                <View style={styles.collectionCard}>
+                                    <View style={styles.imageGridPlaceholder}>
+                                        <View style={styles.mainImgPlaceholder} />
+                                        <View style={styles.sideImgStack}>
+                                            <View style={styles.subImgPlaceholderTop} />
+                                            <View style={styles.subImgPlaceholderBottom} />
+                                        </View>
+                                    </View>
+                                    <View style={styles.cardInfoPanel}>
+                                        <Text style={styles.cardTitle}>{item.title}</Text>
+                                        <Text style={styles.cardMeta}>
+                                            {item.count} Pins • <Text style={styles.timeMeta}>{item.time}</Text>
+                                        </Text>
                                     </View>
                                 </View>
-                                <View style={styles.cardInfoPanel}>
-                                    <Text style={styles.cardTitle}>{item.title}</Text>
-                                    <Text style={styles.cardMeta}>
-                                        {item.count} Pins • <Text style={styles.timeMeta}>{item.time}</Text>
-                                    </Text>
+                            );
+                        }}
+                    />
+
+                    {/* 🗺️ MINI FLOATING MENU OVERLAY */}
+                    {showMiniMenu && (
+                        <View style={styles.fabMenuOverlay}>
+                            <TouchableOpacity style={styles.menuItem} activeOpacity={0.7} onPress={() => { }}>
+                                <View style={styles.iconCircle}>
+                                    <Ionicons name="folder" size={22} color={Colors.light.text} />
                                 </View>
-                            </View>
-                        );
-                    }}
-                />
+                                <Text style={styles.menuText}>Collection</Text>
+                            </TouchableOpacity>
 
-                {/* 🗺️ MINI FLOATING MENU OVERLAY */}
-                {showMiniMenu && (
-                    <View style={styles.fabMenuOverlay}>
-                        <TouchableOpacity style={styles.menuItem} activeOpacity={0.7} onPress={() => { }}>
-                            <View style={styles.iconCircle}>
-                                <Ionicons name="folder" size={22} color={Colors.light.text} />
-                            </View>
-                            <Text style={styles.menuText}>Collection</Text>
-                        </TouchableOpacity>
+                            <TouchableOpacity style={styles.menuItem} activeOpacity={0.7} onPress={handleOpenRecipeExtractor}>
+                                <View style={styles.iconCircle}>
+                                    <Ionicons name="document-text" size={22} color={Colors.light.text} />
+                                </View>
+                                <Text style={styles.menuText}>Recipe</Text>
+                            </TouchableOpacity>
+                        </View>
+                    )}
 
-                        <TouchableOpacity style={styles.menuItem} activeOpacity={0.7} onPress={handleOpenRecipeExtractor}>
-                            <View style={styles.iconCircle}>
-                                <Ionicons name="document-text" size={22} color={Colors.light.text} />
-                            </View>
-                            <Text style={styles.menuText}>Recipe</Text>
-                        </TouchableOpacity>
-                    </View>
-                )}
+                    {/* ➕ BASE ANCHOR FLOATING BUTTON */}
+                    <TouchableOpacity
+                        style={styles.mainFab}
+                        activeOpacity={0.9}
+                        onPress={() => setShowMiniMenu(!showMiniMenu)}
+                    >
+                        <Ionicons name={showMiniMenu ? "close" : "add"} size={30} color={Colors.light.background} />
+                    </TouchableOpacity>
 
-                {/* ➕ BASE ANCHOR FLOATING BUTTON */}
-                <TouchableOpacity
-                    style={styles.mainFab}
-                    activeOpacity={0.9}
-                    onPress={() => setShowMiniMenu(!showMiniMenu)}
-                >
-                    <Ionicons name={showMiniMenu ? "close" : "add"} size={30} color={Colors.light.background} />
-                </TouchableOpacity>
+                </View>
+            </SafeAreaView>
 
-            </View>
-
-            {/* 📋 INLINE ABSOLUTE OVERLAY SYSTEM (Replaced buggy native Modal) */}
+            {/* 📋 INLINE ABSOLUTE OVERLAY SYSTEM */}
             {showDrawer && (
-                <View style={StyleSheet.absoluteFill} pointerEvents="box-none">
+                // 🚀 UPDATE HERE: Pass an array to style to enforce height: '100%' on the outer View
+                <View
+                    style={[
+                        StyleSheet.absoluteFill,
+                        extractedRecipe ? { height: '100%', backgroundColor: '#FFFFFF' } : null
+                    ]}
+                    pointerEvents={extractedRecipe ? "auto" : "box-none"}
+                >
                     <KeyboardAvoidingView
                         behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
-                        style={styles.drawerOverlay}
+                        style={[
+                            styles.drawerOverlay,
+                            extractedRecipe
+                                ? { justifyContent: 'flex-start', backgroundColor: '#FFFFFF', height: '100%', flex: 1 }
+                                : { justifyContent: 'flex-end' }
+                        ]}
                     >
-                        <TouchableOpacity
-                            style={styles.dismissBackground}
-                            onPress={isExtracting ? undefined : closeDrawer}
-                            activeOpacity={1}
-                        />
+                        {/* 🚀 UPDATE 2: Hide the dismiss background spring if showing the full-screen recipe page */}
+                        {!extractedRecipe && (
+                            <TouchableOpacity
+                                style={styles.dismissBackground}
+                                onPress={isExtracting ? undefined : closeDrawer}
+                                activeOpacity={1}
+                            />
+                        )}
 
-                        <View style={styles.drawerContentPanel}>
+                        {/* 🚀 UPDATE 3: Use the new clean fullScreenRecipeContent style key if a recipe exists */}
+                        <View style={
+                            extractedRecipe
+                                ? styles.fullScreenRecipeContent
+                                : styles.drawerContentPanel
+                        }>
                             {isExtracting ? (
+                                // 🌟 Your existing terminal loading animation code remains completely untouched here:
                                 <View style={styles.terminalTakeoverContainer}>
                                     <View style={styles.terminalHeaderRow}>
                                         <Text style={styles.terminalHeaderTitle}>GRUBEROO ENGINE ACTIVE</Text>
@@ -235,7 +382,114 @@ export default function CollectionsScreen() {
                                         })}
                                     </View>
                                 </View>
+                            ) : extractedRecipe ? (
+                                /* =========================================================
+                                   🎉 DAY 13: NEW FULL SCREEN RECIPE VIEW DASHBOARD
+                                   ========================================================= */
+                                <ScrollView
+                                    style={{ flex: 1, width: '100%', paddingHorizontal: 20 }}
+                                    contentContainerStyle={{ paddingBottom: 60 }} // 👈 This pushes up the list content so it has space to breathe!
+                                    showsVerticalScrollIndicator={false}
+                                >
+
+                                    {/* NAVIGATION PANEL */}
+                                    <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 20 }}>
+                                        <TouchableOpacity
+                                            onPress={() => {
+                                                setExtractedRecipe(null);
+                                                closeDrawer(); // Closes the drawer fully when exiting the recipe view
+                                            }}
+                                            style={{ paddingVertical: 4, paddingRight: 16 }}
+                                        >
+                                            <Ionicons name="close" size={26} color="#000" />
+                                        </TouchableOpacity>
+                                        <View style={{ flexDirection: 'row', gap: 20 }}>
+                                            <TouchableOpacity><Ionicons name="create-outline" size={22} color="#000" /></TouchableOpacity>
+                                            <TouchableOpacity><Ionicons name="share-social-outline" size={22} color="#000" /></TouchableOpacity>
+                                            <TouchableOpacity><Ionicons name="ellipsis-vertical" size={22} color="#000" /></TouchableOpacity>
+                                        </View>
+                                    </View>
+
+                                    {/* MOCKUP IMAGE RUNTIME BLOCK */}
+                                    <View style={{ width: '100%', height: 220, backgroundColor: '#F4F4F2', borderRadius: 16, justifyContent: 'center', alignItems: 'center', marginBottom: 20, overflow: 'hidden' }}>
+                                        <Ionicons name="restaurant" size={48} color="#C4C4C0" />
+                                    </View>
+
+                                    {/* RECIPE TITLE */}
+                                    <Text style={{ fontSize: 24, fontWeight: 'bold', color: '#1A1A1A', textAlign: 'center', marginBottom: 8, paddingHorizontal: 10 }}>
+                                        {extractedRecipe.title}
+                                    </Text>
+
+                                    {/* METADATA COOK TIME */}
+                                    <View style={{ flexDirection: 'row', justifyContent: 'center', alignItems: 'center', gap: 6, marginBottom: 20 }}>
+                                        <Ionicons name="time-outline" size={16} color="#666" />
+                                        <Text style={{ color: '#666', fontSize: 14, fontWeight: '500' }}>
+                                            {extractedRecipe.total_time || extractedRecipe.cook_time || '35 min'}
+                                        </Text>
+                                    </View>
+
+                                    {/* VIDEO BADGE LINK */}
+                                    <TouchableOpacity style={{ flexDirection: 'row', backgroundColor: '#F5FDF9', borderWidth: 1, borderColor: '#E1F5EC', padding: 12, borderRadius: 12, justifyContent: 'center', alignItems: 'center', gap: 8, marginBottom: 24 }}>
+                                        <Ionicons name="logo-tiktok" size={16} color="#000" />
+                                        <Text style={{ fontSize: 14, fontWeight: '600', color: '#1A1A1A' }}>Watch cooking video</Text>
+                                    </TouchableOpacity>
+
+                                    {/* INTERACTIVE TAB NAV SYSTEM */}
+                                    <View style={{ flexDirection: 'row', borderBottomWidth: 1, borderBottomColor: '#E5E5E5', marginBottom: 20 }}>
+                                        {(['INGREDIENTS', 'EQUIPMENT', 'INSTRUCTIONS'] as const).map((tab) => (
+                                            <TouchableOpacity
+                                                key={tab}
+                                                onPress={() => setActiveTab(tab)}
+                                                style={{ flex: 1, paddingVertical: 14, alignItems: 'center', borderBottomWidth: activeTab === tab ? 2 : 0, borderBottomColor: '#1A1A1A' }}
+                                            >
+                                                <Text style={{ fontSize: 13, fontWeight: activeTab === tab ? 'bold' : '600', color: activeTab === tab ? '#1A1A1A' : '#8E8E93' }}>
+                                                    {tab}
+                                                </Text>
+                                            </TouchableOpacity>
+                                        ))}
+                                    </View>
+
+                                    {/* SEGMENT CONTAINER RENDERING */}
+                                    <View style={{ paddingBottom: 60 }}>
+                                        {activeTab === 'INGREDIENTS' && (
+                                            extractedRecipe.ingredients && extractedRecipe.ingredients.length > 0 ? (
+                                                extractedRecipe.ingredients.map((item, index) => (
+                                                    <View key={index} style={{ flexDirection: 'row', alignItems: 'center', paddingVertical: 12, borderBottomWidth: 1, borderBottomColor: '#F8F8F6' }}>
+                                                        <Text style={{ fontSize: 16, color: '#333', flex: 1, lineHeight: 22 }}>
+                                                            <Text>• {item.quantity ? `${item.quantity} ` : ''}</Text>
+                                                            <Text>{item.name}</Text>
+                                                        </Text>
+                                                    </View>
+                                                ))
+                                            ) : (
+                                                <Text style={{ color: '#888', fontStyle: 'italic' }}>No ingredients found.</Text>
+                                            )
+                                        )}
+
+                                        {activeTab === 'EQUIPMENT' && (
+                                            <Text style={{ color: '#888', fontStyle: 'italic', textAlign: 'center', marginTop: 16 }}>
+                                                Equipment breakdown details coming soon!
+                                            </Text>
+                                        )}
+
+                                        {activeTab === 'INSTRUCTIONS' && (
+                                            extractedRecipe.steps && extractedRecipe.steps.length > 0 ? (
+                                                extractedRecipe.steps.map((step, index) => (
+                                                    <View key={index} style={{ flexDirection: 'row', marginBottom: 20, alignItems: 'flex-start' }}>
+                                                        <View style={{ backgroundColor: '#F0F0F2', borderRadius: 8, width: 26, height: 26, justifyContent: 'center', alignItems: 'center', marginRight: 14, marginTop: 2 }}>
+                                                            <Text style={{ fontSize: 13, fontWeight: 'bold', color: '#555' }}>{index + 1}</Text>
+                                                        </View>
+                                                        <Text style={{ fontSize: 16, color: '#333', flex: 1, lineHeight: 24 }}>{step}</Text>
+                                                    </View>
+                                                ))
+                                            ) : (
+                                                <Text style={{ color: '#888', fontStyle: 'italic' }}>No cooking instructions found.</Text>
+                                            )
+                                        )}
+                                    </View>
+                                </ScrollView>
                             ) : (
+                                /* ORIGINAL EXTRACTION CHOICE LAYOUT */
                                 <>
                                     <View style={styles.drawerHeader}>
                                         <TouchableOpacity onPress={closeDrawer} activeOpacity={0.7} style={styles.closeButton}>
@@ -326,9 +580,46 @@ export default function CollectionsScreen() {
                     </KeyboardAvoidingView>
                 </View>
             )}
-        </SafeAreaView>
+
+            {/* 🍃 PREMIUM AUTO-DISMISSING TOAST BANNER */}
+            {showSuccessBanner && (
+                <Animated.View
+                    style={{
+                        position: 'absolute',
+                        bottom: 40,
+                        left: 20,
+                        right: 20,
+                        backgroundColor: '#1C1C1E',
+                        borderRadius: 12,
+                        paddingVertical: 14,
+                        paddingHorizontal: 16,
+                        flexDirection: 'row',
+                        alignItems: 'center',
+                        justifyContent: 'space-between',
+                        shadowColor: '#000',
+                        shadowOffset: { width: 0, height: 4 },
+                        shadowOpacity: 0.15,
+                        shadowRadius: 6,
+                        elevation: 5,
+                        opacity: bannerOpacity,
+                        zIndex: 99999, // Ensure it floats completely above everything
+                    }}
+                >
+                    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
+                        <View style={{ backgroundColor: '#2C2C2E', borderRadius: 20, width: 28, height: 28, justifyContent: 'center', alignItems: 'center' }}>
+                            <Ionicons name="sparkles" size={15} color="#4CD964" />
+                        </View>
+                        <Text style={{ color: '#FFF', fontSize: 14, fontWeight: '600' }}>
+                            Recipe extracted successfully!
+                        </Text>
+                    </View>
+                    <Ionicons name="checkmark-circle" size={20} color="#4CD964" />
+                </Animated.View>
+            )}
+        </View>
     );
 }
+
 
 const styles = StyleSheet.create({
     safeArea: {
@@ -484,6 +775,8 @@ const styles = StyleSheet.create({
     },
 
     // 📋 ABSOLUTE SCREEN PANEL OVERLAY (Perfect Android performance setup)
+    // 🔍 Find these inside your StyleSheet.create block at the bottom of the file:
+
     drawerOverlay: {
         position: 'absolute',
         top: 0,
@@ -491,8 +784,9 @@ const styles = StyleSheet.create({
         left: 0,
         right: 0,
         backgroundColor: 'rgba(0,0,0,0.5)',
-        justifyContent: 'flex-end',
-        zIndex: 1000,
+        // 🚀 Fix 3: Keep this massive so it forces the overlay to paint over the tab layout layer
+        zIndex: 999999,
+        elevation: 999, // For Android device rendering engine safety
     },
     dismissBackground: {
         flex: 1,
@@ -504,6 +798,18 @@ const styles = StyleSheet.create({
         paddingHorizontal: 20,
         paddingTop: 16,
         paddingBottom: 40,
+    },
+
+    fullScreenRecipeContent: {
+        position: 'absolute',
+        top: 0,
+        left: 0,
+        right: 0,
+        bottom: 0,              // 👈 Forces the layout boundary to pin directly to the absolute floor
+        height: '100%',         // 👈 Changes height from any hardcoded or percentage cap to true full capacity
+        backgroundColor: '#FFFFFF',
+        borderRadius: 0,
+        paddingTop: Platform.OS === 'ios' ? 60 : 40,
     },
     drawerHeader: {
         flexDirection: 'row',
