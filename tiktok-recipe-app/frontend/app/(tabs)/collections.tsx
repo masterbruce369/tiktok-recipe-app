@@ -4,6 +4,22 @@ import { Ionicons } from '@expo/vector-icons';
 import { Colors, LayoutTokens } from '@/constants/Colors';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useNavigation } from 'expo-router';
+import { supabase } from '@/src/lib/supabase';
+
+function convertStringToMinutes(timeStr: string | null | undefined): number {
+    if (!timeStr) return 0;
+
+    // Looks for digits followed by 'h' (hours) or 'm' (minutes)
+    const regex = /(?:(\d+)\s*h)?\s*(?:(\d+)\s*m)?/i;
+    const matches = timeStr.match(regex);
+
+    if (!matches) return 0;
+
+    const hours = matches[1] ? parseInt(matches[1], 10) : 0;
+    const minutes = matches[2] ? parseInt(matches[2], 10) : 0;
+
+    return (hours * 60) + minutes;
+}
 
 const BACKEND_API_URL = 'http://192.168.3.180:8000/api/extract';
 
@@ -125,7 +141,7 @@ export default function CollectionsScreen() {
                 headers: {
                     'Content-Type': 'application/json',
                 },
-                body: JSON.stringify({ tiktok_url: tiktokUrl.trim() }), // Matches your backend's expected key
+                body: JSON.stringify({ tiktok_url: tiktokUrl.trim() }),
                 signal: controller.signal, // 🔌 Listens for the 15-second cutoff
             });
 
@@ -142,6 +158,41 @@ export default function CollectionsScreen() {
 
             if (extractedData.success && extractedData.data) {
                 setExtractedRecipe(extractedData.data);
+
+                // ========================================================
+                // 🔐 DATABASE INJECTION PIPELINE (SUPABASE INSERTION)
+                // ========================================================
+                // 1. Snag the logged-in session user to verify security clearance
+                const { data: { user }, error: authError } = await supabase.auth.getUser();
+
+                if (authError || !user) {
+                    throw new Error("Authentication missing. Failed to pass database security policies.");
+                }
+
+                // 2. Map the dirty text keys into matching DB clean data formats
+                const recipeToSave = {
+                    user_id: user.id, // Keeps it locked safely inside their personal sandbox
+                    title: extractedData.data.title || 'Untitled Recipe',
+                    prep_time_minutes: convertStringToMinutes(extractedData.data.prep_time),
+                    cook_time_minutes: convertStringToMinutes(extractedData.data.cook_time),
+                    ingredients: extractedData.data.ingredients || [],
+                    instructions: extractedData.data.steps || [],
+                    source_url: tiktokUrl.trim(),
+                    creator_handle: extractedData.data.creator_handle || null
+                };
+
+                console.log('💾 Committing structured profile row to Supabase Cloud:', recipeToSave);
+
+                // 3. Fire insertion array transaction rule
+                const { error: dbError } = await supabase
+                    .from('recipes')
+                    .insert([recipeToSave]);
+
+                if (dbError) {
+                    throw dbError; // Pop it straight out to catch block to reset screen states cleanly
+                }
+                // ========================================================
+
             } else {
                 // 🚀 GUARDRAIL 3: Catch logical backend errors gracefully with native alerts
                 Alert.alert(
@@ -188,7 +239,7 @@ export default function CollectionsScreen() {
             setCurrentStepIndex(0);
             setShowDrawer(false);
 
-            // 🍏 We explicitly separate the string logic so nothing accidentally leaks into the JSX space
+            // Separate string logic so nothing leaks out into the component tracking contexts
             if (error.name === 'AbortError') {
                 const timeoutMessage = "The engine took longer than 15 seconds to reply. Please check if your FastAPI script is still running on " + BACKEND_API_URL;
 
@@ -202,8 +253,8 @@ export default function CollectionsScreen() {
                 );
             } else {
                 Alert.alert(
-                    "Network Request Faulted",
-                    "Failed to reach local server. Check your computer terminal IP address, matching Wi-Fi connections, and local environment rules!",
+                    "Database Save / Request Faulted",
+                    error.message || "Failed to complete processing operations. Trace your console workspace terminal outputs!",
                     [{ text: "OK" }]
                 );
             }
