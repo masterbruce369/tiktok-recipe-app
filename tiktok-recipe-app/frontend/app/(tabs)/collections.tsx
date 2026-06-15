@@ -1,10 +1,12 @@
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect, useRef, useCallback } from 'react';
 import { StyleSheet, Text, View, TouchableOpacity, TextInput, FlatList, ActivityIndicator, Platform, KeyboardAvoidingView, ScrollView, Animated, Keyboard, Alert } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { Colors, LayoutTokens } from '@/constants/Colors';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { useNavigation } from 'expo-router';
+import { useNavigation, useFocusEffect } from 'expo-router';
 import { supabase } from '@/src/lib/supabase';
+
+const BACKEND_API_URL = 'http://192.168.3.180:8000/api/extract';
 
 function convertStringToMinutes(timeStr: string | null | undefined): number {
     if (!timeStr) return 0;
@@ -21,13 +23,6 @@ function convertStringToMinutes(timeStr: string | null | undefined): number {
     return (hours * 60) + minutes;
 }
 
-const BACKEND_API_URL = 'http://192.168.3.180:8000/api/extract';
-
-const MOCK_COLLECTIONS = [
-    { id: '1', title: 'camp food', count: 41, time: '1w' },
-    { id: '2', title: 'dinner ideas', count: 18, time: '3d' },
-];
-
 const ENGINEERING_STEPS = [
     'Connecting to video stream...',
     'Extracting audio transcripts...',
@@ -37,7 +32,8 @@ const ENGINEERING_STEPS = [
 
 interface IngredientObject {
     name: string;
-    quantity?: string | null;
+    amount?: number | null; // Changed to match your mock definition types cleanly
+    unit?: string | null;
 }
 
 interface ExtractedRecipe {
@@ -67,10 +63,57 @@ export default function CollectionsScreen() {
     const [extractedRecipe, setExtractedRecipe] = useState<ExtractedRecipe | null>(null);
     const [activeTab, setActiveTab] = useState<'INGREDIENTS' | 'EQUIPMENT' | 'INSTRUCTIONS'>('INGREDIENTS');
 
+    const [myRecipes, setMyRecipes] = useState<any[]>([]);
+    const [isLoadingCookbook, setIsLoadingCookbook] = useState(false);
+
+    // ==========================================
+    // 📥 2. DATABASE FETCH HOOK (Inside Component)
+    // ==========================================
+    useFocusEffect(
+        useCallback(() => {
+            const fetchMyRecipes = async () => {
+                try {
+                    setIsLoadingCookbook(true);
+
+                    // 1. Grab current user context to query private sandbox data partitions
+                    const { data: { user }, error: authError } = await supabase.auth.getUser();
+                    if (authError || !user) return;
+
+                    // 2. Query personal recipes table matching the user_id
+                    const { data, error } = await supabase
+                        .from('recipes')
+                        .select('*')
+                        .eq('user_id', user.id) // 🔐 Secure data isolation
+                        .order('created_at', { ascending: false });
+
+                    if (error) throw error;
+                    if (data) setMyRecipes(data);
+
+                } catch (error) {
+                    console.error("Failed to fetch personal cookbook content:", error);
+                } finally {
+                    setIsLoadingCookbook(false);
+                }
+            };
+
+            fetchMyRecipes();
+        }, [])
+    );
+
+    // ==========================================
+    // 🎯 3. DYNAMIC COUNTS & ARRAYS (Inside Component)
+    // ==========================================
+    const unsortedCount = myRecipes.length; // 🟢 Safe inside! Reads live state array length
+    const dinnerIdeasCount = 0;             // 🟢 Safe inside! Placeholder for folder updates
+
+    const liveCollections = [
+        { id: '1', title: 'unsorted', count: unsortedCount },
+        { id: '2', title: 'dinner ideas', count: dinnerIdeasCount },
+    ];
+
     const navigation = useNavigation(); // 🚀 Get access to the navigation instance
 
     // ⚡ DYNAMICALLY HIDE BOTTOM TABS
-    // ⚡ DYNAMICALLY HIDE BOTTOM TABS (Direct Screen Override)
     useEffect(() => {
         // 🚀 Talk directly to the local navigation instance since we are a direct child of <Tabs>
         navigation.setOptions({
@@ -136,6 +179,7 @@ export default function CollectionsScreen() {
             setCurrentStepIndex(1); // 'Extracting audio transcripts...'
 
             // 🚀 DISPATCH LIVE FETCH TO LOCAL FASTAPI SERVER (With Abort Signal attached)
+            // Ensure BACKEND_API_URL is set to 'http://192.168.3.180:8000/extract' in your config!
             const response = await fetch(BACKEND_API_URL, {
                 method: 'POST',
                 headers: {
@@ -153,7 +197,33 @@ export default function CollectionsScreen() {
             }
 
             const extractedData = await response.json();
-            clearTimeout(timeoutId); // 🍏 Success! Clear the countdown timer.
+            // 🟢 PERFECTLY TYPED MOCK DATA TO SATISFY INGREDIENT OBJECTS
+            /*const extractedData = {
+                success: true,
+                message: "Recipe extracted successfully",
+                data: {
+                    title: "Crispy Garlic Chili Noodles",
+                    prep_time: "10m",
+                    cook_time: "5m",
+                    total_time: "15m",
+                    // 🎉 Ingredients converted from strings to matching IngredientObjects:
+                    ingredients: [
+                        { name: "Ramen Noodles", amount: 2, unit: "packs" },
+                        { name: "Garlic", amount: 4, unit: "cloves" },
+                        { name: "Chili Crisp", amount: 1, unit: "tbsp" },
+                        { name: "Soy Sauce", amount: 1, unit: "tbsp" }
+                    ],
+                    steps: [
+                        "Boil ramen for 3 minutes.",
+                        "Mince garlic and combine with chili crisp in a bowl.",
+                        "Drain noodles and toss immediately in the sauce."
+                    ],
+                    creator_handle: "@gruberoochef"
+                }
+            };
+            */
+
+            clearTimeout(timeoutId); // Clear the countdown timer
             console.log('🎉 AI Extraction Successful:', extractedData);
 
             if (extractedData.success && extractedData.data) {
@@ -208,8 +278,10 @@ export default function CollectionsScreen() {
             setCurrentStepIndex(3); // 'Finalizing recipe card...'
             await new Promise(resolve => setTimeout(resolve, 1000));
 
-            // Turn off terminal loader so dashboard renders full screen
+            // Turn off terminal loader and dismiss interaction planes
             setIsExtracting(false);
+            setTiktokUrl('');
+            setShowDrawer(false);
             Keyboard.dismiss();
 
             // Success banner animation sequence
@@ -233,15 +305,14 @@ export default function CollectionsScreen() {
 
         } catch (error: any) {
             clearTimeout(timeoutId);
-            console.error('❌ Network Connection Failed:', error);
+            console.error('❌ Ingestion Pipeline Failed:', error);
 
             setIsExtracting(false);
             setCurrentStepIndex(0);
-            setShowDrawer(false);
 
-            // Separate string logic so nothing leaks out into the component tracking contexts
+            // Handle clean cancellation error tracing strings
             if (error.name === 'AbortError') {
-                const timeoutMessage = "The engine took longer than 15 seconds to reply. Please check if your FastAPI script is still running on " + BACKEND_API_URL;
+                const timeoutMessage = "The engine took longer than 15 seconds to reply. Please check if your FastAPI script is running on " + BACKEND_API_URL;
 
                 Alert.alert(
                     "Connection Timeout",
@@ -254,7 +325,7 @@ export default function CollectionsScreen() {
             } else {
                 Alert.alert(
                     "Database Save / Request Faulted",
-                    error.message || "Failed to complete processing operations. Trace your console workspace terminal outputs!",
+                    error.message || "Failed to complete processing operations. Trace your console workspace outputs!",
                     [{ text: "OK" }]
                 );
             }
@@ -290,7 +361,8 @@ export default function CollectionsScreen() {
 
                     {/* 🧊 DATA CARDS GRID LAYOUT */}
                     <FlatList
-                        data={[...MOCK_COLLECTIONS, { id: 'add_card_placeholder', title: '', count: 0, time: '' }]}
+                        // 🔌 Spreads your live collections and appends your clean '+' layout placeholder card
+                        data={[...liveCollections, { id: 'add_card_placeholder', title: '', count: 0, time: '' }]}
                         numColumns={2}
                         keyExtractor={(item) => item.id}
                         columnWrapperStyle={styles.gridRow}
@@ -300,14 +372,23 @@ export default function CollectionsScreen() {
                                     <TouchableOpacity
                                         style={styles.inlineAddCard}
                                         activeOpacity={0.7}
-                                        onPress={() => { }}
+                                        onPress={() => { /* Handled down the line for custom folders */ }}
                                     >
                                         <Ionicons name="add" size={44} color={Colors.light.text} />
                                     </TouchableOpacity>
                                 );
                             }
                             return (
-                                <View style={styles.collectionCard}>
+                                <TouchableOpacity
+                                    style={styles.collectionCard}
+                                    activeOpacity={0.9}
+                                    onPress={() => {
+                                        if (item.title === 'unsorted') {
+                                            console.log('📬 Routing to your unsorted collection array:', myRecipes);
+                                            // Future Day 22 task: navigation.navigate('FolderDetails', { recipes: myRecipes });
+                                        }
+                                    }}
+                                >
                                     <View style={styles.imageGridPlaceholder}>
                                         <View style={styles.mainImgPlaceholder} />
                                         <View style={styles.sideImgStack}>
@@ -318,10 +399,10 @@ export default function CollectionsScreen() {
                                     <View style={styles.cardInfoPanel}>
                                         <Text style={styles.cardTitle}>{item.title}</Text>
                                         <Text style={styles.cardMeta}>
-                                            {item.count} Pins • <Text style={styles.timeMeta}>{item.time}</Text>
+                                            {item.count} Recipes {/* 🍳 Swapped out text tag to display live counts */}
                                         </Text>
                                     </View>
-                                </View>
+                                </TouchableOpacity>
                             );
                         }}
                     />
@@ -507,7 +588,7 @@ export default function CollectionsScreen() {
                                                 extractedRecipe.ingredients.map((item, index) => (
                                                     <View key={index} style={{ flexDirection: 'row', alignItems: 'center', paddingVertical: 12, borderBottomWidth: 1, borderBottomColor: '#F8F8F6' }}>
                                                         <Text style={{ fontSize: 16, color: '#333', flex: 1, lineHeight: 22 }}>
-                                                            <Text>• {item.quantity ? `${item.quantity} ` : ''}</Text>
+                                                            <Text>• {item.amount ? `${item.amount} ` : ''}</Text>
                                                             <Text>{item.name}</Text>
                                                         </Text>
                                                     </View>
