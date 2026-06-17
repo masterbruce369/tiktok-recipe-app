@@ -54,17 +54,27 @@ class IngredientItem(BaseModel):
     name: str = Field(description="The name of the ingredient (e.g., 'smoked Gouda cheese', 'russet potatoes')")
     quantity: str = Field(description="The measurement or amount required (e.g., '1/3 cup', '6 pieces', 'to taste')")
 
-# 3. The final Recipe Card blueprint
+# 1. 🥑 Create the child Nutrition structure
+class NutritionSchema(BaseModel):
+    calories: int = Field(description="Total calculated energy estimate per serving in kcal.")
+    protein_g: int = Field(description="Total protein mass per serving in grams.")
+    carbohydrates_g: int = Field(description="Total carbohydrate mass per serving in grams.")
+    fats_g: int = Field(description="Total lipid/fat mass per serving in grams.")
+    sodium_mg: int = Field(description="Total sodium concentration per serving in milligrams.")
+
+# 2. 🛠️ Update the parent Recipe blueprint
 class RecipeSchema(BaseModel):
     title: str = Field(description="A clean, appetizing title for the recipe.")
     
-    # 🕒 Structured Time Breakdown
-    prep_time: Optional[str] = Field(description="Time spent cutting, assembling, or chilling active items (e.g., '35 mins for prepping & freezing').")
-    cook_time: Optional[str] = Field(description="Actual thermal heating, boiling, or frying time combined (e.g., '15 mins').")
-    total_time: Optional[str] = Field(description="The final total accumulated time from start to finish.")
+    # 🕒 Updated to match integers and match your prompt rules
+    prep_time_minutes: int = Field(description="Time spent cutting, assembling, or chilling active items in minutes.")
+    cook_time_minutes: int = Field(description="Actual thermal heating, boiling, or frying time combined in minutes.")
     
     ingredients: List[IngredientItem] = Field(description="The complete list of required ingredients with their exact quantities.")
     steps: List[str] = Field(description="Sequential, numbered step-by-step instructions.")
+    
+    # 🔥 THE CRITICAL ADDITION: Force the schema to expect nutrition!
+    nutrition: NutritionSchema = Field(description="Estimated macro and micro nutrition metrics calculated PER SERVING.")
 
 RecipeSchema.model_rebuild()
 
@@ -111,14 +121,24 @@ def parse_text_to_recipe_with_gemini(text_content: str) -> RecipeSchema:
     FAST PATH SYSTEM: Takes raw caption text and structures it into our exact Recipe Schema.
     """
     system_instruction = (
-        "You are an elite culinary data engineer for Gruberoo. Your task is to extract food recipe data "
-        "from social media captions and format them strictly into the requested JSON schema.\n\n"
-        "CRITICAL TIME CONFIGURATION: Creators often bury durations inside the steps rather than writing a total time. "
-        "You MUST analyze the instructions block, isolate any stated durations (e.g., 'Boil for 12-15 min', 'Place in freezer for 30-45 minutes', 'Fry for 2-3 minutes'), "
-        "and mathematically categorize them:\n"
-        "- prep_time: Sum up cutting, rolling, and freezing/chilling resting steps.\n"
-        "- cook_time: Sum up direct thermal heat applications like boiling and frying.\n"
-        "- total_time: Provide a reasonable sum of the combined durations. Do not leave these fields as null if times exist in the text!"
+    "You are an elite culinary data engineer for Gruberoo. Your task is to extract food recipe data "
+    "from social media captions and format them strictly into the requested JSON schema.\n\n"
+    "CRITICAL TIME CONFIGURATION: Creators often bury durations inside the steps rather than writing a total time. "
+    "You MUST analyze the instructions block, isolate any stated durations (e.g., 'Boil for 12-15 min', 'Place in freezer for 30-45 minutes', 'Fry for 2-3 minutes'), "
+    "and mathematically categorize them:\n"
+    "- prep_time_minutes: Sum up cutting, rolling, and freezing/chilling resting steps. Convert to an integer.\n"
+    "- cook_time_minutes: Sum up direct thermal heat applications like boiling and frying. Convert to an integer.\n"
+    "Do not leave these fields as 0 if times exist in the text!\n\n"
+    "CRITICAL NUTRITION CONFIGURATION:\n"
+    "You MUST analyze the final aggregated ingredients list and mathematically calculate the estimated macro and micro nutrition metrics PER SERVING.\n"
+    "First, deduce a logical default serving size if none is explicitly specified in the caption (e.g., a standard noodle dish typically serves 1-2 people).\n"
+    "Then, calculate the following values per single serving based on standard nutritional data profiles:\n"
+    "- calories: Total energy estimate in kcal (integer).\n"
+    "- protein_g: Total protein mass in grams (integer).\n"
+    "- carbohydrates_g: Total carbohydrate mass in grams (integer).\n"
+    "- fats_g: Total lipid/fat mass in grams (integer).\n"
+    "- sodium_mg: Total sodium concentration in milligrams (integer).\n"
+    "You must output these properties inside a dedicated, flat 'nutrition' object block. Do not leave them blank or null."
     )
 
     response = ai_client.models.generate_content(
@@ -150,18 +170,24 @@ def parse_audio_to_recipe_with_gemini(audio_file_path: str, fallback_text_metada
     print(f"✅ Audio uploaded successfully. Remote URI reference: {audio_upload.uri}")
 
     system_instruction = (
-        "You are an expert chef and multimodal data compiler for Gruberoo. You are analyzing the "
-        "audio track of a cooking video alongside a partial text metadata caption from social media. "
-        "Listen to the spoken audio carefully to extract precise cooking instructions, measurements, and ingredients.\n\n"
-        "CRITICAL AUDIT STEP: If the audio track contains ONLY background music, ambient noise, or sound effects, "
-        "and contains ABSOLUTELY NO spoken human cooking instructions, you must raise a validation error. "
-        "Do not invent ingredients or steps from instrumental music tracks.\n\n"
-        "CRITICAL TIME CONFIGURATION: Listen carefully for specific operational durations mentioned verbally "
-        "or in the text text reference (e.g., 'Boil for 12-15 min', 'Freeze for 45 minutes', 'Fry for 2-3 minutes'). "
-        "You MUST isolate these duration markers, calculate them, and mathematically categorize them into the schema:\n"
-        "- prep_time: Sum up active cutting, rolling, mixing, and passive freezing/chilling/resting steps.\n"
-        "- cook_time: Sum up direct thermal heat applications like boiling, baking, and frying.\n"
-        "- total_time: Provide a reasonable sum of the combined durations. Do not leave these fields as null if times are explicitly stated or heard!"
+    "You are an elite culinary data engineer for Gruberoo. Your task is to extract food recipe data "
+    "from social media captions and format them strictly into the requested JSON schema.\n\n"
+    "CRITICAL TIME CONFIGURATION: Creators often bury durations inside the steps rather than writing a total time. "
+    "You MUST analyze the instructions block, isolate any stated durations (e.g., 'Boil for 12-15 min', 'Place in freezer for 30-45 minutes', 'Fry for 2-3 minutes'), "
+    "and mathematically categorize them:\n"
+    "- prep_time_minutes: Sum up cutting, rolling, and freezing/chilling resting steps. Convert to an integer.\n"
+    "- cook_time_minutes: Sum up direct thermal heat applications like boiling and frying. Convert to an integer.\n"
+    "Do not leave these fields as 0 if times exist in the text!\n\n"
+    "CRITICAL NUTRITION CONFIGURATION:\n"
+    "You MUST analyze the final aggregated ingredients list and mathematically calculate the estimated macro and micro nutrition metrics PER SERVING.\n"
+    "First, deduce a logical default serving size if none is explicitly specified in the caption (e.g., a standard noodle dish typically serves 1-2 people).\n"
+    "Then, calculate the following values per single serving based on standard nutritional data profiles:\n"
+    "- calories: Total energy estimate in kcal (integer).\n"
+    "- protein_g: Total protein mass in grams (integer).\n"
+    "- carbohydrates_g: Total carbohydrate mass in grams (integer).\n"
+    "- fats_g: Total lipid/fat mass in grams (integer).\n"
+    "- sodium_mg: Total sodium concentration in milligrams (integer).\n"
+    "You must output these properties inside a dedicated, flat 'nutrition' object block. Do not leave them blank or null."
     )
 
     prompt = (

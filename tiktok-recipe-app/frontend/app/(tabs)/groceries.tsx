@@ -1,83 +1,152 @@
 import React, { useState, useCallback } from 'react';
-import { View, Text, StyleSheet, FlatList, TouchableOpacity, ActivityIndicator } from 'react-native';
+import { View, Text, StyleSheet, FlatList, TouchableOpacity, ActivityIndicator, Platform } from 'react-native';
 import { useFocusEffect } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import { supabase } from '@/src/lib/supabase';
 
 interface GroceryItem {
-    name: string;
-    amount: number | string;
-    unit: string;
-    category: string;
-    checked: boolean;
+    id: number;
+    item_name: string;
+    quantity: string;
+    is_completed: boolean;
+    linkedIds: number[];
+}
+
+interface RecipeGroup {
+    title: string;
+    servings: number;
 }
 
 export default function GroceriesScreen() {
     const [groceryItems, setGroceryItems] = useState<GroceryItem[]>([]);
-    const [activeRecipeCount, setActiveRecipeCount] = useState(0);
+    const [recipeGroups, setRecipeGroups] = useState<RecipeGroup[]>([]);
+    const [isDropdownExpanded, setIsDropdownExpanded] = useState(false);
     const [isLoading, setIsLoading] = useState(false);
 
-    // 📥 Fetch all recipes marked 'in_grocery_list' and compile their items
     useFocusEffect(
         useCallback(() => {
-            const compileGroceries = async () => {
+            const fetchGroceryData = async () => {
                 try {
                     setIsLoading(true);
-                    const { data: { user } } = await supabase.auth.getUser();
-                    if (!user) return;
-
-                    // 1. Fetch recipes marked for shopping
-                    const { data: recipes, error } = await supabase
-                        .from('recipes')
-                        .select('*')
-                        .eq('user_id', user.id) //
-                        .eq('in_grocery_list', true);
+                    const { data, error } = await supabase
+                        .from('grocery_lists')
+                        .select(`
+                            id,
+                            item_name,
+                            quantity,
+                            is_completed,
+                            recipes (
+                                id,
+                                title
+                            )
+                        `)
+                        .order('created_at', { ascending: false });
 
                     if (error) throw error;
 
-                    if (!recipes || recipes.length === 0) {
-                        setGroceryItems([]);
-                        setActiveRecipeCount(0);
-                        return;
-                    }
-
-                    setActiveRecipeCount(recipes.length);
-
-                    // 2. Aggregate and parse ingredients array loop
-                    let rawList: GroceryItem[] = [];
-                    recipes.forEach((recipe: any) => {
-                        const ingredients = recipe.ingredients || []; //
-                        ingredients.forEach((ing: any) => {
-                            rawList.push({
-                                name: ing.name || 'Unknown Item',
-                                amount: ing.amount || ing.quantity || '',
-                                unit: ing.unit || '',
-                                category: ing.category || 'Fruits & Vegetables', // Default fallback category
-                                checked: false
-                            });
+                    if (data) {
+                        // 📂 Step 1: Dynamic aggregation for Recipe Dropdown Strip
+                        const recipeMap = new Map<string, number>();
+                        data.forEach((row: any) => {
+                            const title = Array.isArray(row.recipes)
+                                ? row.recipes[0]?.title
+                                : row.recipes?.title;
+                            if (title) recipeMap.set(title, 2);
                         });
-                    });
 
-                    // For Day 22, we display them direct. Future step: combine matching item quantities!
-                    setGroceryItems(rawList);
+                        const compiledRecipes: RecipeGroup[] = Array.from(recipeMap.entries()).map(([title, servings]) => ({
+                            title,
+                            servings
+                        }));
+                        setRecipeGroups(compiledRecipes);
 
+                        // 🧮 Step 2: Dynamic Ingredient Aggregation Engine
+                        const aggregatedMap = new Map<string, any>();
+
+                        data.forEach((row: any) => {
+                            const cleanName = row.item_name.trim().toLowerCase();
+                            const quantityStr = row.quantity ? row.quantity.toString().trim() : '';
+                            const numericMatch = quantityStr.match(/^[\d.]+/);
+
+                            const quantityValue = numericMatch ? parseFloat(numericMatch[0]) : 0;
+                            const unitPart = numericMatch ? quantityStr.replace(/^[\d.]+/, '').trim() : quantityStr;
+
+                            const compositeKey = `${cleanName}_${unitPart.toLowerCase()}`;
+
+                            if (aggregatedMap.has(compositeKey)) {
+                                const existingItem = aggregatedMap.get(compositeKey);
+                                if (quantityValue > 0 && existingItem.hasNumericValue) {
+                                    existingItem.numericTotal += quantityValue;
+                                    existingItem.quantity = `${parseFloat(existingItem.numericTotal.toFixed(2))} ${unitPart}`;
+                                }
+                                existingItem.linkedIds.push(row.id);
+                                if (!row.is_completed) {
+                                    existingItem.is_completed = false;
+                                }
+                            } else {
+                                aggregatedMap.set(compositeKey, {
+                                    id: row.id,
+                                    item_name: row.item_name,
+                                    quantity: quantityStr || 'as needed',
+                                    is_completed: row.is_completed,
+                                    numericTotal: quantityValue,
+                                    hasNumericValue: quantityValue > 0,
+                                    linkedIds: [row.id]
+                                });
+                            }
+                        });
+
+                        setGroceryItems(Array.from(aggregatedMap.values()));
+                    }
                 } catch (error) {
-                    console.error("Failed compiling grocery checklist matrices:", error);
+                    console.error("Failed fetching structural grocery database records:", error);
                 } finally {
                     setIsLoading(false);
                 }
             };
 
-            compileGroceries();
+            fetchGroceryData();
         }, [])
     );
 
-    // 🔄 Local checkbox toggle toggle function
-    const toggleCheckItem = (index: number) => {
-        const updated = [...groceryItems];
-        updated[index].checked = !updated[index].checked;
-        setGroceryItems(updated);
+    const toggleCheckItem = async (item: GroceryItem) => {
+        const targetIds = item.linkedIds || [item.id];
+        const newStatus = !item.is_completed;
+
+        try {
+            // Optimistic UI updates (moves item instantly in client view)
+            setGroceryItems(prev =>
+                prev.map(gItem =>
+                    gItem.id === item.id ? { ...gItem, is_completed: newStatus } : gItem
+                )
+            );
+
+            const { error } = await supabase
+                .from('grocery_lists')
+                .update({ is_completed: newStatus })
+                .in('id', targetIds);
+
+            if (error) throw error;
+        } catch (error) {
+            console.error("Failed handling multi-row synchronization update:", error);
+            setGroceryItems(prev =>
+                prev.map(gItem =>
+                    gItem.id === item.id ? { ...gItem, is_completed: !newStatus } : gItem
+                )
+            );
+        }
     };
+
+    // ✂️ SPLIT ARRAYS FOR UNCOMPLETED VS COMPLETED ITEMS
+    const activeItems = groceryItems.filter(item => !item.is_completed);
+    const completedItems = groceryItems.filter(item => item.is_completed);
+
+    // 🧱 COMPILE DATA SOURCE WITH AN EMBEDDED SEPARATOR INDICATOR
+    const combinedListData = [
+        ...activeItems,
+        ...(completedItems.length > 0 ? [{ id: -1, isSeparator: true } as any] : []),
+        ...completedItems
+    ];
 
     return (
         <View style={styles.container}>
@@ -89,45 +158,84 @@ export default function GroceriesScreen() {
                 </TouchableOpacity>
             </View>
 
-            {/* Recipe Count Collapse Strip */}
-            <View style={styles.recipeStrip}>
-                <Text style={styles.recipeStripText}>For {activeRecipeCount} recipes</Text>
-                <Ionicons name="chevron-down" size={16} color="#A06B52" />
+            {/* Accordion Recipe Collapse Strip */}
+            <View style={styles.dropdownContainer}>
+                <TouchableOpacity
+                    style={styles.recipeStrip}
+                    onPress={() => setIsDropdownExpanded(!isDropdownExpanded)}
+                    activeOpacity={0.8}
+                >
+                    <Text style={styles.recipeStripText}>For {recipeGroups.length} recipes</Text>
+                    <Ionicons name={isDropdownExpanded ? "chevron-up" : "chevron-down"} size={18} color="#A06B52" />
+                </TouchableOpacity>
+
+                {isDropdownExpanded && recipeGroups.length > 0 && (
+                    <View style={styles.dropdownContentBlock}>
+                        {recipeGroups.map((recipe, index) => (
+                            <View key={index} style={styles.dropdownItemRow}>
+                                <View style={styles.dropdownItemLeft}>
+                                    <View style={styles.miniVideoAvatar}>
+                                        <Ionicons name="logo-tiktok" size={12} color="#FFF" />
+                                    </View>
+                                    <Text style={styles.dropdownRecipeTitle} numberOfLines={1}>{recipe.title}</Text>
+                                </View>
+                                <View style={styles.dropdownServingsBadge}>
+                                    <Text style={styles.dropdownServingsText}>{recipe.servings} servings</Text>
+                                </View>
+                            </View>
+                        ))}
+                    </View>
+                )}
             </View>
 
             {isLoading ? (
                 <ActivityIndicator size="large" color="#A06B52" style={{ marginTop: 40 }} />
             ) : (
                 <FlatList
-                    data={groceryItems}
-                    keyExtractor={(item, index) => index.toString()}
+                    data={combinedListData}
+                    keyExtractor={(item, index) => item.id === -1 ? 'separator' : item.id.toString() + index}
                     contentContainerStyle={styles.listContent}
-                    renderItem={({ item, index }) => (
-                        <View style={styles.itemRow}>
-                            {/* Left Side: Thumbnail Placeholder & Name */}
-                            <View style={styles.itemLeftBlock}>
-                                <View style={styles.avatarPlaceholder}>
-                                    <Ionicons name="restaurant-outline" size={14} color="#A49B8E" />
+                    renderItem={({ item }) => {
+                        // 🟩 RENDER THE "DONE" SEPARATOR LINE
+                        if (item.isSeparator) {
+                            return (
+                                <View style={styles.doneSeparatorContainer}>
+                                    <View style={styles.separatorLine} />
+                                    <Text style={styles.doneSeparatorText}>Done</Text>
+                                    <View style={styles.separatorLine} />
                                 </View>
-                                <Text style={[styles.itemName, item.checked && styles.itemNameChecked]}>
-                                    {item.name}
-                                </Text>
-                            </View>
+                            );
+                        }
 
-                            {/* Right Side: Quantity Badge & Checkbox Custom Wrapper */}
-                            <View style={styles.itemRightBlock}>
-                                {item.amount !== '' && (
-                                    <View style={styles.qtyBadge}>
-                                        <Text style={styles.qtyText}>{item.amount} {item.unit}</Text>
+                        // 🟩 RENDER REGULAR INGREDIENT CARDS
+                        return (
+                            <View style={styles.itemRow}>
+                                <View style={styles.itemLeftBlock}>
+                                    <View style={styles.avatarPlaceholder}>
+                                        <Ionicons name="restaurant-outline" size={14} color="#A49B8E" />
                                     </View>
-                                )}
-                                <TouchableOpacity onPress={() => toggleCheckItem(index)}>
-                                    <Ionicons
-                                        name={item.checked ? "checkbox" : "square-outline"}
-                                        size={22}
-                                        color={item.checked ? "#A06B52" : "#D4CFC7"}
-                                    /></TouchableOpacity></View></View>
-                    )}
+                                    <Text style={[styles.itemName, item.is_completed && styles.itemNameChecked]}>
+                                        {item.item_name}
+                                    </Text>
+                                </View>
+
+                                <View style={styles.itemRightBlock}>
+                                    {item.quantity !== '' && (
+                                        <View style={styles.qtyBadge}>
+                                            <Text style={styles.qtyText}>{item.quantity}</Text>
+                                        </View>
+                                    )}
+                                    <TouchableOpacity onPress={() => toggleCheckItem(item)}>
+                                        <Ionicons
+                                            name={item.is_completed ? "checkbox" : "square-outline"}
+                                            size={24}
+                                            color={item.is_completed ? "#A06B52" : "#D4CFC7"}
+                                        />
+                                    </TouchableOpacity>
+                                </View>
+                            </View>
+                        );
+                    }}
                     ListEmptyComponent={
                         <View style={styles.emptyContainer}>
                             <Ionicons name="cart-outline" size={48} color="#D4CFC7" />
@@ -141,20 +249,52 @@ export default function GroceriesScreen() {
 }
 
 const styles = StyleSheet.create({
-    container: { flex: 1, backgroundColor: '#FAF8F5', paddingTop: 60 },
-    headerRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', paddingHorizontal: 20, marginBottom: 16 },
+    container: { flex: 1, backgroundColor: '#FAF8F5', paddingTop: Platform.OS === 'ios' ? 60 : 40 },
+    headerRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', paddingHorizontal: 20, marginBottom: 12 },
     headerTitle: { fontSize: 26, fontWeight: 'bold', color: '#1A1A1A' },
-    recipeStrip: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', backgroundColor: '#FFF5F0', paddingVertical: 12, paddingHorizontal: 20, borderBottomWidth: 1, borderBottomColor: '#F3ECE3' },
-    recipeStripText: { color: '#A06B52', fontWeight: '600', fontSize: 15 },
-    listContent: { paddingHorizontal: 20, paddingTop: 16 },
+    dropdownContainer: { backgroundColor: '#FFF5F0', borderBottomWidth: 1, borderBottomColor: '#F3ECE3', width: '100%' },
+    recipeStrip: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', paddingVertical: 14, paddingHorizontal: 20 },
+    recipeStripText: { color: '#A06B52', fontWeight: '700', fontSize: 15 },
+    dropdownContentBlock: { paddingHorizontal: 20, paddingBottom: 14, gap: 12 },
+    dropdownItemRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
+    dropdownItemLeft: { flexDirection: 'row', alignItems: 'center', gap: 10, flex: 1 },
+    miniVideoAvatar: { width: 28, height: 28, borderRadius: 6, backgroundColor: '#000000', justifyContent: 'center', alignItems: 'center' },
+    dropdownRecipeTitle: { fontSize: 14, fontWeight: '600', color: '#2C2B26', flex: 1 },
+    dropdownServingsBadge: { backgroundColor: '#FFFFFF', paddingHorizontal: 12, paddingVertical: 6, borderRadius: 10, borderWidth: 1, borderColor: '#F0EAE1' },
+    dropdownServingsText: { fontSize: 12, fontWeight: '600', color: '#7A7265' },
+
+    // Main Ingredients Layout
+    listContent: { paddingHorizontal: 20, paddingTop: 16, paddingBottom: 40 },
     itemRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', backgroundColor: '#FFF', paddingVertical: 12, paddingHorizontal: 14, borderRadius: 12, marginBottom: 8, borderWidth: 1, borderColor: '#F0EAE1' },
     itemLeftBlock: { flexDirection: 'row', alignItems: 'center', gap: 12, flex: 1 },
     avatarPlaceholder: { width: 36, height: 36, backgroundColor: '#FAF8F5', borderRadius: 8, justifyContent: 'center', alignItems: 'center' },
-    itemName: { fontSize: 15, fontWeight: '500', color: '#2C2B26', flex: 1 },
+    itemName: { fontSize: 15, fontWeight: '500', color: '#2C2B26', flex: 1, textTransform: 'capitalize' },
     itemNameChecked: { textDecorationLine: 'line-through', color: '#A49B8E' },
     itemRightBlock: { flexDirection: 'row', alignItems: 'center', gap: 12 },
     qtyBadge: { backgroundColor: '#FAF8F5', paddingHorizontal: 10, paddingVertical: 6, borderRadius: 12, borderWidth: 1, borderColor: '#E6DFD3' },
     qtyText: { fontSize: 13, color: '#7A7265', fontWeight: '600' },
+
+    // 🟢 "DONE" DIVIDER STYLES
+    doneSeparatorContainer: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        justifyContent: 'center',
+        marginVertical: 16,
+        gap: 12,
+        width: '100%',
+    },
+    separatorLine: {
+        flex: 1,
+        height: 1,
+        backgroundColor: '#E6DFD3',
+    },
+    doneSeparatorText: {
+        fontSize: 14,
+        fontWeight: '700',
+        color: '#4CAF50', // Duolingo green aesthetic to highlight completeness
+        textTransform: 'capitalize',
+    },
+
     emptyContainer: { alignItems: 'center', justifyContent: 'center', marginTop: 100, paddingHorizontal: 40 },
     emptyText: { textAlign: 'center', color: '#A49B8E', marginTop: 12, fontSize: 14, lineHeight: 20 }
 });

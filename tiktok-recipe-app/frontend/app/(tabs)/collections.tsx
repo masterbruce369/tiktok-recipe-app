@@ -3,7 +3,7 @@ import { StyleSheet, Text, View, TouchableOpacity, TextInput, FlatList, Activity
 import { Ionicons } from '@expo/vector-icons';
 import { Colors, LayoutTokens } from '@/constants/Colors';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { useNavigation, useFocusEffect } from 'expo-router';
+import { useNavigation, useFocusEffect, useRouter, useLocalSearchParams } from 'expo-router';
 import { supabase } from '@/src/lib/supabase';
 
 const BACKEND_API_URL = 'http://192.168.3.180:8000/api/extract';
@@ -36,6 +36,14 @@ interface IngredientObject {
     unit?: string | null;
 }
 
+interface RecipeNutrition {
+    calories: number;
+    protein_g: number;
+    carbohydrates_g: number;
+    fats_g: number;
+    sodium_mg: number;
+}
+
 interface ExtractedRecipe {
     title: string;
     prep_time: string | null;
@@ -43,6 +51,7 @@ interface ExtractedRecipe {
     total_time: string | null;
     ingredients: IngredientObject[]; // Tied directly to our structure above
     steps: string[];
+    nutrition: RecipeNutrition;
 }
 
 // 🎯 PLACE THE URL VALIDATOR RIGHT HERE (Outside the component)
@@ -53,6 +62,7 @@ const isValidRecipeUrl = (url: string): boolean => {
 };
 
 export default function CollectionsScreen() {
+    const router = useRouter();
     const [showMiniMenu, setShowMiniMenu] = useState(false);
     const [showDrawer, setShowDrawer] = useState(false);
     const [selectedMode, setSelectedMode] = useState<'social' | 'website' | 'manual' | null>(null);
@@ -60,11 +70,11 @@ export default function CollectionsScreen() {
 
     const [isExtracting, setIsExtracting] = useState(false);
     const [currentStepIndex, setCurrentStepIndex] = useState(0);
-    const [extractedRecipe, setExtractedRecipe] = useState<ExtractedRecipe | null>(null);
-    const [activeTab, setActiveTab] = useState<'INGREDIENTS' | 'EQUIPMENT' | 'INSTRUCTIONS'>('INGREDIENTS');
 
     const [myRecipes, setMyRecipes] = useState<any[]>([]);
     const [isLoadingCookbook, setIsLoadingCookbook] = useState(false);
+
+
 
     // ==========================================
     // 📥 2. DATABASE FETCH HOOK (Inside Component)
@@ -113,28 +123,7 @@ export default function CollectionsScreen() {
 
     const navigation = useNavigation(); // 🚀 Get access to the navigation instance
 
-    // ⚡ DYNAMICALLY HIDE BOTTOM TABS
-    useEffect(() => {
-        // 🚀 Talk directly to the local navigation instance since we are a direct child of <Tabs>
-        navigation.setOptions({
-            tabBarStyle: extractedRecipe
-                ? { display: 'none' } // ❌ Snaps the tab bar out of existence instantly!
-                : {
-                    // 🍏 Replicates your exact _layout.tsx styles cleanly when bringing it back
-                    backgroundColor: Colors.light.cardBackground,
-                    borderTopWidth: 1,
-                    borderTopColor: Colors.light.border,
-                    elevation: 0,
-                    shadowOpacity: 0,
-                    display: 'flex',
-                }
-        });
 
-        // Cleanup: Make sure if the user leaves the tab entirely, the settings reset cleanly
-        return () => {
-            navigation.setOptions({ tabBarStyle: undefined });
-        };
-    }, [extractedRecipe, navigation]);
 
     const [showSuccessBanner, setShowSuccessBanner] = useState(false);
     const bannerOpacity = useRef(new Animated.Value(0)).current;
@@ -227,8 +216,6 @@ export default function CollectionsScreen() {
             console.log('🎉 AI Extraction Successful:', extractedData);
 
             if (extractedData.success && extractedData.data) {
-                setExtractedRecipe(extractedData.data);
-
                 // ========================================================
                 // 🔐 DATABASE INJECTION PIPELINE (SUPABASE INSERTION)
                 // ========================================================
@@ -254,13 +241,17 @@ export default function CollectionsScreen() {
                 console.log('💾 Committing structured profile row to Supabase Cloud:', recipeToSave);
 
                 // 3. Fire insertion array transaction rule
-                const { error: dbError } = await supabase
+                const { error: dbError, data: newRecipe } = await supabase
                     .from('recipes')
-                    .insert([recipeToSave]);
+                    .insert([recipeToSave])
+                    .select()
+                    .single();
 
                 if (dbError) {
                     throw dbError; // Pop it straight out to catch block to reset screen states cleanly
                 }
+                
+                router.push(`/recipe/${newRecipe.id}`);
                 // ========================================================
 
             } else {
@@ -385,7 +376,15 @@ export default function CollectionsScreen() {
                                     onPress={() => {
                                         if (item.title === 'unsorted') {
                                             console.log('📬 Routing to your unsorted collection array:', myRecipes);
-                                            // Future Day 22 task: navigation.navigate('FolderDetails', { recipes: myRecipes });
+
+                                            // 🚀 Dynamic routing action!
+                                            router.push({
+                                                pathname: '/collection-details',
+                                                params: {
+                                                    title: item.title,
+                                                    recipes: JSON.stringify(myRecipes) // Safely flattens array state into a string text block
+                                                }
+                                            });
                                         }
                                     }}
                                 >
@@ -443,35 +442,26 @@ export default function CollectionsScreen() {
                 // 🚀 UPDATE HERE: Pass an array to style to enforce height: '100%' on the outer View
                 <View
                     style={[
-                        StyleSheet.absoluteFill,
-                        extractedRecipe ? { height: '100%', backgroundColor: '#FFFFFF' } : null
+                        StyleSheet.absoluteFill
                     ]}
-                    pointerEvents={extractedRecipe ? "auto" : "box-none"}
+                    pointerEvents="box-none"
                 >
                     <KeyboardAvoidingView
                         behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
                         style={[
                             styles.drawerOverlay,
-                            extractedRecipe
-                                ? { justifyContent: 'flex-start', backgroundColor: '#FFFFFF', height: '100%', flex: 1 }
-                                : { justifyContent: 'flex-end' }
+                            { justifyContent: 'flex-end' }
                         ]}
                     >
                         {/* 🚀 UPDATE 2: Hide the dismiss background spring if showing the full-screen recipe page */}
-                        {!extractedRecipe && (
-                            <TouchableOpacity
-                                style={styles.dismissBackground}
-                                onPress={isExtracting ? undefined : closeDrawer}
-                                activeOpacity={1}
-                            />
-                        )}
+                        <TouchableOpacity
+                            style={styles.dismissBackground}
+                            onPress={isExtracting ? undefined : closeDrawer}
+                            activeOpacity={1}
+                        />
 
                         {/* 🚀 UPDATE 3: Use the new clean fullScreenRecipeContent style key if a recipe exists */}
-                        <View style={
-                            extractedRecipe
-                                ? styles.fullScreenRecipeContent
-                                : styles.drawerContentPanel
-                        }>
+                        <View style={styles.drawerContentPanel}>
                             {isExtracting ? (
                                 // 🌟 Your existing terminal loading animation code remains completely untouched here:
                                 <View style={styles.terminalTakeoverContainer}>
@@ -514,112 +504,6 @@ export default function CollectionsScreen() {
                                         })}
                                     </View>
                                 </View>
-                            ) : extractedRecipe ? (
-                                /* =========================================================
-                                   🎉 DAY 13: NEW FULL SCREEN RECIPE VIEW DASHBOARD
-                                   ========================================================= */
-                                <ScrollView
-                                    style={{ flex: 1, width: '100%', paddingHorizontal: 20 }}
-                                    contentContainerStyle={{ paddingBottom: 60 }} // 👈 This pushes up the list content so it has space to breathe!
-                                    showsVerticalScrollIndicator={false}
-                                >
-
-                                    {/* NAVIGATION PANEL */}
-                                    <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 20 }}>
-                                        <TouchableOpacity
-                                            onPress={() => {
-                                                setExtractedRecipe(null);
-                                                closeDrawer(); // Closes the drawer fully when exiting the recipe view
-                                            }}
-                                            style={{ paddingVertical: 4, paddingRight: 16 }}
-                                        >
-                                            <Ionicons name="close" size={26} color="#000" />
-                                        </TouchableOpacity>
-                                        <View style={{ flexDirection: 'row', gap: 20 }}>
-                                            <TouchableOpacity><Ionicons name="create-outline" size={22} color="#000" /></TouchableOpacity>
-                                            <TouchableOpacity><Ionicons name="share-social-outline" size={22} color="#000" /></TouchableOpacity>
-                                            <TouchableOpacity><Ionicons name="ellipsis-vertical" size={22} color="#000" /></TouchableOpacity>
-                                        </View>
-                                    </View>
-
-                                    {/* MOCKUP IMAGE RUNTIME BLOCK */}
-                                    <View style={{ width: '100%', height: 220, backgroundColor: '#F4F4F2', borderRadius: 16, justifyContent: 'center', alignItems: 'center', marginBottom: 20, overflow: 'hidden' }}>
-                                        <Ionicons name="restaurant" size={48} color="#C4C4C0" />
-                                    </View>
-
-                                    {/* RECIPE TITLE */}
-                                    <Text style={{ fontSize: 24, fontWeight: 'bold', color: '#1A1A1A', textAlign: 'center', marginBottom: 8, paddingHorizontal: 10 }}>
-                                        {extractedRecipe.title}
-                                    </Text>
-
-                                    {/* METADATA COOK TIME */}
-                                    <View style={{ flexDirection: 'row', justifyContent: 'center', alignItems: 'center', gap: 6, marginBottom: 20 }}>
-                                        <Ionicons name="time-outline" size={16} color="#666" />
-                                        <Text style={{ color: '#666', fontSize: 14, fontWeight: '500' }}>
-                                            {extractedRecipe.total_time || extractedRecipe.cook_time || '35 min'}
-                                        </Text>
-                                    </View>
-
-                                    {/* VIDEO BADGE LINK */}
-                                    <TouchableOpacity style={{ flexDirection: 'row', backgroundColor: '#F5FDF9', borderWidth: 1, borderColor: '#E1F5EC', padding: 12, borderRadius: 12, justifyContent: 'center', alignItems: 'center', gap: 8, marginBottom: 24 }}>
-                                        <Ionicons name="logo-tiktok" size={16} color="#000" />
-                                        <Text style={{ fontSize: 14, fontWeight: '600', color: '#1A1A1A' }}>Watch cooking video</Text>
-                                    </TouchableOpacity>
-
-                                    {/* INTERACTIVE TAB NAV SYSTEM */}
-                                    <View style={{ flexDirection: 'row', borderBottomWidth: 1, borderBottomColor: '#E5E5E5', marginBottom: 20 }}>
-                                        {(['INGREDIENTS', 'EQUIPMENT', 'INSTRUCTIONS'] as const).map((tab) => (
-                                            <TouchableOpacity
-                                                key={tab}
-                                                onPress={() => setActiveTab(tab)}
-                                                style={{ flex: 1, paddingVertical: 14, alignItems: 'center', borderBottomWidth: activeTab === tab ? 2 : 0, borderBottomColor: '#1A1A1A' }}
-                                            >
-                                                <Text style={{ fontSize: 13, fontWeight: activeTab === tab ? 'bold' : '600', color: activeTab === tab ? '#1A1A1A' : '#8E8E93' }}>
-                                                    {tab}
-                                                </Text>
-                                            </TouchableOpacity>
-                                        ))}
-                                    </View>
-
-                                    {/* SEGMENT CONTAINER RENDERING */}
-                                    <View style={{ paddingBottom: 60 }}>
-                                        {activeTab === 'INGREDIENTS' && (
-                                            extractedRecipe.ingredients && extractedRecipe.ingredients.length > 0 ? (
-                                                extractedRecipe.ingredients.map((item, index) => (
-                                                    <View key={index} style={{ flexDirection: 'row', alignItems: 'center', paddingVertical: 12, borderBottomWidth: 1, borderBottomColor: '#F8F8F6' }}>
-                                                        <Text style={{ fontSize: 16, color: '#333', flex: 1, lineHeight: 22 }}>
-                                                            <Text>• {item.amount ? `${item.amount} ` : ''}</Text>
-                                                            <Text>{item.name}</Text>
-                                                        </Text>
-                                                    </View>
-                                                ))
-                                            ) : (
-                                                <Text style={{ color: '#888', fontStyle: 'italic' }}>No ingredients found.</Text>
-                                            )
-                                        )}
-
-                                        {activeTab === 'EQUIPMENT' && (
-                                            <Text style={{ color: '#888', fontStyle: 'italic', textAlign: 'center', marginTop: 16 }}>
-                                                Equipment breakdown details coming soon!
-                                            </Text>
-                                        )}
-
-                                        {activeTab === 'INSTRUCTIONS' && (
-                                            extractedRecipe.steps && extractedRecipe.steps.length > 0 ? (
-                                                extractedRecipe.steps.map((step, index) => (
-                                                    <View key={index} style={{ flexDirection: 'row', marginBottom: 20, alignItems: 'flex-start' }}>
-                                                        <View style={{ backgroundColor: '#F0F0F2', borderRadius: 8, width: 26, height: 26, justifyContent: 'center', alignItems: 'center', marginRight: 14, marginTop: 2 }}>
-                                                            <Text style={{ fontSize: 13, fontWeight: 'bold', color: '#555' }}>{index + 1}</Text>
-                                                        </View>
-                                                        <Text style={{ fontSize: 16, color: '#333', flex: 1, lineHeight: 24 }}>{step}</Text>
-                                                    </View>
-                                                ))
-                                            ) : (
-                                                <Text style={{ color: '#888', fontStyle: 'italic' }}>No cooking instructions found.</Text>
-                                            )
-                                        )}
-                                    </View>
-                                </ScrollView>
                             ) : (
                                 /* ORIGINAL EXTRACTION CHOICE LAYOUT */
                                 <>
@@ -712,6 +596,8 @@ export default function CollectionsScreen() {
                     </KeyboardAvoidingView>
                 </View>
             )}
+
+
 
             {/* 🍃 PREMIUM AUTO-DISMISSING TOAST BANNER */}
             {showSuccessBanner && (
@@ -1111,5 +997,121 @@ const styles = StyleSheet.create({
     },
     terminalTextWaiting: {
         color: 'rgba(255,255,255,0.4)',
+    },
+
+    viewNutritionBtn: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        justifyContent: 'center',
+        gap: 8,
+        backgroundColor: '#FFF5F0',
+        borderWidth: 1,
+        borderColor: '#EBDCD3',
+        borderRadius: 12,
+        paddingVertical: 14,
+        marginTop: 10,
+    },
+    viewNutritionText: {
+        color: '#A06B52',
+        fontWeight: '600',
+        fontSize: 15,
+    },
+    nutritionDrawerOverlay: {
+        position: 'absolute',
+        top: 0,
+        left: 0,
+        right: 0,
+        bottom: 0,
+        backgroundColor: 'rgba(0, 0, 0, 0.4)',
+        justifyContent: 'flex-end',
+        zIndex: 999,
+    },
+    nutritionDismissSpacer: {
+        flex: 1,
+    },
+    nutritionSheet: {
+        backgroundColor: '#FAF8F5',
+        borderTopLeftRadius: 24,
+        borderTopRightRadius: 24,
+        paddingHorizontal: 20,
+        paddingBottom: 40,
+        paddingTop: 12,
+    },
+    sheetHandle: {
+        width: 40,
+        height: 5,
+        backgroundColor: '#E6DFD3',
+        borderRadius: 3,
+        alignSelf: 'center',
+        marginBottom: 16,
+    },
+    sheetHeader: {
+        marginBottom: 20,
+    },
+    sheetHeaderTitle: {
+        fontSize: 20,
+        fontWeight: 'bold',
+        color: '#1A1A1A',
+    },
+    sheetHeaderSub: {
+        fontSize: 14,
+        color: '#A49B8E',
+        marginTop: 2,
+    },
+    macroGrid: {
+        flexDirection: 'row',
+        flexWrap: 'wrap',
+        gap: 10,
+        marginBottom: 16,
+    },
+    macroCard: {
+        width: '48%',
+        backgroundColor: '#FFF',
+        borderWidth: 1,
+        borderColor: '#F0EAE1',
+        borderRadius: 14,
+        padding: 16,
+        alignItems: 'center',
+    },
+    macroVal: {
+        fontSize: 22,
+        fontWeight: 'bold',
+        color: '#2C2B26',
+    },
+    macroLbl: {
+        fontSize: 13,
+        color: '#7A7265',
+        marginTop: 4,
+    },
+    microRow: {
+        flexDirection: 'row',
+        justifyContent: 'space-between',
+        backgroundColor: '#FFF',
+        borderWidth: 1,
+        borderColor: '#F0EAE1',
+        borderRadius: 12,
+        padding: 14,
+        marginBottom: 24,
+    },
+    microName: {
+        fontSize: 15,
+        color: '#2C2B26',
+        fontWeight: '500',
+    },
+    microValue: {
+        fontSize: 15,
+        color: '#7A7265',
+        fontWeight: '600',
+    },
+    closeSheetBtn: {
+        backgroundColor: '#A06B52',
+        borderRadius: 12,
+        paddingVertical: 14,
+        alignItems: 'center',
+    },
+    closeSheetBtnText: {
+        color: '#FFF',
+        fontWeight: 'bold',
+        fontSize: 16,
     },
 });
