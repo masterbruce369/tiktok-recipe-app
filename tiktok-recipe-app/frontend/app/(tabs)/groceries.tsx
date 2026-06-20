@@ -1,5 +1,5 @@
 import React, { useState, useCallback } from 'react';
-import { View, Text, StyleSheet, FlatList, TouchableOpacity, ActivityIndicator, Platform } from 'react-native';
+import { View, Text, StyleSheet, FlatList, TouchableOpacity, ActivityIndicator, Platform, Linking, Alert } from 'react-native';
 import { useFocusEffect } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import { supabase } from '@/src/lib/supabase';
@@ -16,6 +16,23 @@ interface RecipeGroup {
     title: string;
     servings: number;
 }
+
+// Helper to clean ingredient text into a safe NTUC FairPrice search query
+const generateFairPriceUrl = (itemName: string): string => {
+    // 1. Remove weights, measurements, and special symbols using regex patterns
+    let cleanQuery = itemName
+        .toLowerCase()
+        .replace(/[\d.]+/g, '') // Strips all raw numbers (e.g., "0.3", "300")
+        .replace(/\b(g|kg|ml|l|tbsp|tsp|pcs|pc|cup|cups|pack|packs|bag|bags|oz|lb|lbs)\b/gi, '') // Strips metrics
+        .replace(/\s+/g, ' ') // Collapses multi-spaces down to single spaces
+        .trim();
+
+    // 2. Format into web-safe URL parameters
+    const encodedIngredient = encodeURIComponent(cleanQuery);
+
+    // 3. Return the complete FairPrice query link
+    return `https://www.fairprice.com.sg/search?query=${encodedIngredient}`;
+};
 
 export default function GroceriesScreen() {
     const [groceryItems, setGroceryItems] = useState<GroceryItem[]>([]);
@@ -108,6 +125,24 @@ export default function GroceriesScreen() {
             fetchGroceryData();
         }, [])
     );
+
+    const openRetailStoreBridge = async (itemName: string) => {
+        const targetUrl = generateFairPriceUrl(itemName);
+
+        try {
+            // Bypassing canOpenURL completely for standard web protocols 
+            // This ensures compatibility inside Expo Go and simulators!
+            await Linking.openURL(targetUrl);
+            console.log("Successfully launched retail bridge:", targetUrl);
+
+        } catch (error) {
+            console.error("Deep Link Handoff Failure:", error);
+            Alert.alert(
+                "Connection Error",
+                "Something went wrong while handing off your ingredient query to FairPrice."
+            );
+        }
+    };
 
     const toggleCheckItem = async (item: GroceryItem) => {
         const targetIds = item.linkedIds || [item.id];
@@ -225,6 +260,17 @@ export default function GroceriesScreen() {
                                             <Text style={styles.qtyText}>{item.quantity}</Text>
                                         </View>
                                     )}
+                                    {/* 🛒 RETAIL BRIDGE: Launching deep link search requests on uncompleted ingredients */}
+                                    {!item.is_completed && (
+                                        <TouchableOpacity
+                                            onPress={() => openRetailStoreBridge(item.item_name)} // 👈 Connected to Day 25 handler
+                                            style={styles.retailSearchButton}
+                                            activeOpacity={0.7}
+                                        >
+                                            <Ionicons name="cart" size={18} color="#A06B52" />
+                                        </TouchableOpacity>
+                                    )}
+
                                     <TouchableOpacity onPress={() => toggleCheckItem(item)}>
                                         <Ionicons
                                             name={item.is_completed ? "checkbox" : "square-outline"}
@@ -293,6 +339,15 @@ const styles = StyleSheet.create({
         fontWeight: '700',
         color: '#4CAF50', // Duolingo green aesthetic to highlight completeness
         textTransform: 'capitalize',
+    },
+    retailSearchButton: {
+        backgroundColor: '#FFF5F0', // Soft tint matching your dropdown strip theme
+        padding: 8,
+        borderRadius: 8,
+        borderWidth: 1,
+        borderColor: '#F3ECE3',
+        justifyContent: 'center',
+        alignItems: 'center',
     },
 
     emptyContainer: { alignItems: 'center', justifyContent: 'center', marginTop: 100, paddingHorizontal: 40 },

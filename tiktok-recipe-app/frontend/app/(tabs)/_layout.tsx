@@ -39,6 +39,16 @@ export default function TabLayout() {
                     ),
                 }}
             />
+            {/* 🛒 ADD GROCERIES EXPLICITLY HERE FOR UI CONTROL */}
+            <Tabs.Screen
+                name="groceries"
+                options={{
+                    title: 'Groceries',
+                    tabBarIcon: ({ color, focused }) => (
+                        <Ionicons name={focused ? 'cart' : 'cart-outline'} size={22} color={color} />
+                    ),
+                }}
+            />
         </Tabs>
     );
 }
